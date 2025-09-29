@@ -22,7 +22,7 @@ idna==2.10
     # via
     #   power-of-10 (setup.py)
     #   requests
-numpy==2.3.0
+numpy==1.20.3
     # via power-of-10 (setup.py)
 requests==2.25.1
     # via power-of-10 (setup.py)
@@ -34,3 +34,10 @@ urllib3==1.26.5
     # via
     #   power-of-10 (setup.py)
     #   requests
+sqlite-utils==3.36.0
+python-dateutil==2.9.0.post0
+power-of-10==0.0.1
+Flask==3.0.3          # when you’re ready for the web UI
+APScheduler==3.10.4   # when you’re ready to automate
+setuptools>=65
+wheel>=0.41

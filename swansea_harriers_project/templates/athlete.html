@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>{{ athlete.name }}</h2>
+<p>Age Group: {{ athlete.age_group }}</p>
+<p>Club: {{ athlete.club }}</p>
+
+<h3>Performances</h3>
+<table>
+<tr><th>Event</th><th>Date</th><th>Performance</th><th>Venue</th></tr>
+{% for p in athlete.performances %}
+<tr>
+  <td>{{ p.event }}</td>
+  <td>{{ p.date }}</td>
+  <td>{{ p.performance }}</td>
+  <td>{{ p.venue }}</td>
+</tr>
+{% endfor %}
+</table>
+{% endblock %}

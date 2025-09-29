@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Swansea Harriers Senior Men</h1>
+<ul>
+  {% for a in athletes %}
+    <li><a href="{{ url_for('main.athlete', athlete_id=a.athlete_id) }}">{{ a.name }}</a></li>
+  {% endfor %}
+</ul>
+{% endblock %}

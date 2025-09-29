@@ -1,80 +1,640 @@
+# app/scraper.py
 import sys
 import os
+import time
+import json
+import random
+import logging
+import re
+from datetime import datetime, date, timedelta
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# Make "app.database" importable
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from power_of_10.athletes import search_athletes, get_athlete
-from power_of_10.rankings import get_rankings
 from app.database import add_athlete, add_performance, create_tables
-from datetime import datetime
 
-# Add the parent directory to the Python path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
+# Optional helpers; ignore if absent
+try:
+    from app.database import mark_all_inactive
+except Exception:
+    mark_all_inactive = None
+try:
+    from app.database import add_event_summary
+except Exception:
+    def add_event_summary(row: dict):
+        raise RuntimeError("add_event_summary() missing. Update app/database.py as per instructions.")
+
+# ============================== Config =======================================
+
+MAX_WORKERS   = 6
+MAX_RETRIES   = 4
+BACKOFF       = 1.7
+BASE_PAUSE    = 0.25
+JITTER        = 0.20
+
+LOG_EVERY     = 50
+LOG_VERBOSE   = False
+REPORT_NAME   = "scrape_report.json"
+
+MAX_TO_PROCESS = None
+
+# recency windows
+ACTIVE_YEARS   = 5         # active flag if any result in last 5 years
+RECENT_MONTHS  = 24        # event_summaries "recent best" window (24 months)
+
+# ============================== Logging ======================================
+
+DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
+os.makedirs(DATA_DIR, exist_ok=True)
+LOG_PATH = os.path.join(DATA_DIR, "scraper.log")
+
+logging.basicConfig(
+    level=logging.DEBUG if LOG_VERBOSE else logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.FileHandler(LOG_PATH, mode="w", encoding="utf-8"), logging.StreamHandler()]
+)
+log = logging.getLogger(__name__)
+
+# ============================== Helpers ======================================
+
+def safe_get(dct, key, default=None):
+    try:
+        val = dct.get(key, default)
+        return val if val not in ("", None) else default
+    except Exception:
+        return default
+
+YOUTH_TOKENS = ("u13", "u15", "u17", "u20", "under 13", "under 15", "under 17", "under 20", "junior")
+MASTERS_TOKENS = ("v35", "v40", "v45", "v50", "v55", "v60", "v65", "v70")
+
+def is_senior_or_masters_male(athlete_row: dict, details: dict) -> bool:
+    gender_raw = (safe_get(details, "gender") or safe_get(athlete_row or {}, "sex") or "")
+    gender = gender_raw.strip().lower()
+    if not gender.startswith("m"):
+        return False
+    age_raw = (safe_get(details, "age_group")
+               or safe_get(athlete_row or {}, "track")
+               or safe_get(athlete_row or {}, "road")
+               or "")
+    age = age_raw.strip().lower()
+    if any(tok in age for tok in YOUTH_TOKENS):
+        return False
+    if any(tok in age for tok in ("sen", "sm", "senior")):
+        return True
+    if any(tok in age for tok in MASTERS_TOKENS):
+        return True
+    return True
+
+# ----------- Date/time & performance utils -----------------------------------
+
+_NON_TIME_CHARS = re.compile(r"[^0-9:\.]")
+
+def parse_po10_date(s: str):
+    """Accept Po10 styles incl. two-digit and spaced dates."""
+    if not s: return None
+    s = s.strip()
+    for fmt in ("%d %b %Y", "%d %B %Y", "%d %b %y", "%d %B %y",
+                "%d-%b-%Y", "%d-%b-%y", "%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except Exception:
+            continue
+    return None
+
+def perf_to_seconds(v):
+    if v is None: return None
+    if isinstance(v, (int, float)): return float(v)
+    s = str(v).strip().lower()
+    s = _NON_TIME_CHARS.sub("", s)
+    if not s: return None
+    parts = s.split(":")
+    try:
+        if len(parts) == 1:  # '59.3'
+            return float(parts[0])
+        if len(parts) == 2:  # m:ss(.xx)
+            m = int(parts[0]); sec = float(parts[1]); return m * 60 + sec
+        if len(parts) == 3:  # h:mm:ss(.xx)
+            h = int(parts[0]); m = int(parts[1]); sec = float(parts[2])
+            return h * 3600 + m * 60 + sec
+    except Exception:
+        return None
+    return None
+
+def seconds_to_display(sec):
+    if sec is None: return None
+    if sec >= 3600:
+        h = int(sec // 3600); rem = sec - h * 3600
+        m = int(rem // 60); s = rem - m * 60
+        return f"{h}:{m:02d}:{s:05.2f}".rstrip("0").rstrip(".")
+    m = int(sec // 60); s = sec - m * 60
+    return f"{m}:{s:05.2f}".rstrip("0").rstrip(".")
+
+def date_cutoff_months(months: int) -> date:
+    return date.today() - timedelta(days=int(months * 30.44))
+
+def date_cutoff_years(years: int) -> date:
+    return date.today() - timedelta(days=int(years * 365.25))
+
+def last_result_date(details: dict) -> date | None:
+    latest = None
+    for p in details.get("performances") or []:
+        d = parse_po10_date(safe_get(p, "date"))
+        if d and (latest is None or d > latest):
+            latest = d
+    return latest
+
+def has_recent_result(details: dict, years: int) -> bool:
+    cutoff = date_cutoff_years(years)
+    for p in details.get("performances") or []:
+        d = parse_po10_date(safe_get(p, "date"))
+        if d and d >= cutoff:
+            return True
+    return False
+
+# --- Canonical events (split road vs track) -----------------------------------
+
+CANON_EVENTS_ORDER = [
+    "800", "1500", "3000",
+    "5000_track", "5k_road",
+    "10000_track", "10k_road",
+    "half_marathon", "marathon", "parkrun"
+]
+
+CANON_TO_LABEL = {
+    "800": "800m",
+    "1500": "1500m",
+    "3000": "3000m",
+    "5000_track": "5000m (track)",
+    "5k_road": "5K (road)",
+    "10000_track": "10000m (track)",
+    "10k_road": "10K (road)",
+    "half_marathon": "Half Marathon",
+    "marathon": "Marathon",
+    "parkrun": "parkrun",
+}
+
+def normalise_event(event_raw: str) -> str | None:
+    """
+    Map Po10 event labels to our canonical set (road vs track split).
+    """
+    if not event_raw:
+        return None
+    e = event_raw.strip().lower()
+
+    # distinct labels first
+    if "parkrun" in e:
+        return "parkrun"
+    if "half" in e or e.startswith("hm"):
+        return "half_marathon"
+    if "marathon" in e and "half" not in e:
+        return "marathon"
+
+    # road vs track splits
+    if "5k" in e:
+        return "5k_road"
+    if "5000" in e or "5,000" in e:
+        return "5000_track"
+
+    if "10k" in e:
+        return "10k_road"
+    if "10000" in e or "10,000" in e:
+        return "10000_track"
+
+    # remaining track MD
+    if "800" in e:
+        return "800"
+    if "3000" in e or "3k" in e:
+        return "3000"
+    if "1500" in e:
+        return "1500"
+
+    return None
+
+# --- PB & SB builders ---------------------------------------------------------
+
+def build_true_pbs(details: dict) -> dict:
+    """
+    Merge PBs from the 'pb' list and from all 'performances', taking the minimum
+    per canonical event (with road/track split). Returns {canon: (disp_string, year_or_None)}.
+    """
+    from math import isclose
+    best_sec = {}
+    source_perf = []
+
+    # from PBs section
+    for pb in (details.get("pb") or []):
+        canon = normalise_event(safe_get(pb, "event"))
+        val = perf_to_seconds(safe_get(pb, "value"))
+        if not canon or val is None:
+            continue
+        if canon not in best_sec or val < best_sec[canon]:
+            best_sec[canon] = val
+
+    # from performances
+    for perf in (details.get("performances") or []):
+        canon = normalise_event(safe_get(perf, "event"))
+        if not canon:
+            continue
+        sec = perf_to_seconds(safe_get(perf, "value"))
+        d = parse_po10_date(safe_get(perf, "date"))
+        if sec is None:
+            continue
+        source_perf.append((canon, sec, d))
+        if canon not in best_sec or sec < best_sec[canon]:
+            best_sec[canon] = sec
+
+    # infer PB year by matching seconds (tiny tolerance)
+    pb_map = {}
+    for canon, sec in best_sec.items():
+        year = None
+        for c2, s2, d2 in source_perf:
+            if c2 == canon and d2 and abs(s2 - sec) < 0.02:
+                year = d2.year
+                break
+        pb_map[canon] = (seconds_to_display(sec), year)
+    return pb_map
+
+def sb_for_year(details: dict, year: int) -> dict:
+    """
+    Seasonal best per canonical event for a given year.
+    Returns { canon: (disp_time, date_iso, venue) }.
+    """
+    best = {}
+    best_sec = {}
+    for p in details.get("performances") or []:
+        canon = normalise_event(safe_get(p, "event"))
+        if not canon:
+            continue
+        d = parse_po10_date(safe_get(p, "date"))
+        if not d or d.year != year:
+            continue
+        sec = perf_to_seconds(safe_get(p, "value"))
+        if sec is None:
+            continue
+        if canon not in best_sec or sec < best_sec[canon]:
+            best_sec[canon] = sec
+            best[canon] = (seconds_to_display(sec), d.isoformat(), safe_get(p, "venue"))
+    return best
+
+def build_event_summary(details: dict, recent_months: int = RECENT_MONTHS) -> list[dict]:
+    """
+    One row per canonical event (split road/track):
+      { event, pb_value, pb_year,
+        recent_best_value, recent_best_date, recent_best_venue,
+        sb_value, sb_date, sb_venue }
+    """
+    true_pbs = build_true_pbs(details)
+
+    # recent window (last N months)
+    cutoff = date_cutoff_months(recent_months)
+    recent_best_by_event = {}  # canon -> (sec, disp, date_iso, venue)
+    for perf in safe_get(details, "performances", []) or []:
+        canon = normalise_event(safe_get(perf, "event"))
+        if not canon:
+            continue
+        sec = perf_to_seconds(safe_get(perf, "value"))
+        d = parse_po10_date(safe_get(perf, "date"))
+        venue = safe_get(perf, "venue") or ""
+        if sec is None or not d:
+            continue
+        if d >= cutoff:
+            current = recent_best_by_event.get(canon)
+            if (current is None) or (sec < current[0]):
+                recent_best_by_event[canon] = (sec, seconds_to_display(sec), d.isoformat(), venue)
+
+    # season bests (current season)
+    current_year = date.today().year
+    sb_map = sb_for_year(details, current_year)  # canon -> (disp, date, venue)
+
+    rows = []
+    for canon in CANON_EVENTS_ORDER:
+        pb_disp, pb_year = true_pbs.get(canon, (None, None))
+        recent = recent_best_by_event.get(canon)
+        sb = sb_map.get(canon)
+        rows.append({
+            "event": canon,
+            "pb_value": pb_disp,
+            "pb_year": pb_year,
+            "recent_best_value": recent[1] if recent else None,
+            "recent_best_date": recent[2] if recent else None,
+            "recent_best_venue": recent[3] if recent else None,
+            "sb_value": sb[0] if sb else None,
+            "sb_date": sb[1] if sb else None,
+            "sb_venue": sb[2] if sb else None,
+        })
+    return rows
+
+
+# ------------------------- Adaptive batched search ----------------------------
+
+LETTERS = [chr(c) for c in range(ord('a'), ord('z') + 1)]
+
+def _search_try(firstname=None, surname=None, club="Swansea Harriers"):
+    try:
+        res = search_athletes(firstname=firstname, surname=surname, club=club)
+        time.sleep(0.15 + random.random() * 0.2)  # polite delay between *batches*
+        return res or []
+    except Exception as e:
+        msg = str(e).lower()
+        if "too many athletes" in msg:
+            raise RuntimeError("Too many athletes")
+        if "no athletes match" in msg:
+            return []
+        log.warning(f"search_athletes failed for firstname={firstname}, surname={surname}: {e}")
+        return []
+
+def _split_prefixes(prefix: str, depth_limit: int):
+    if len(prefix) >= depth_limit:
+        return []
+    return [prefix + ch for ch in LETTERS]
+
+def batched_search_swansea(club="Swansea Harriers", depth_limit=3):
+    """
+    Adaptive surname/firstname prefix search with dedupe.
+    """
+    seen_ids = set()
+    results = []
+    queue = [("surname", p) for p in LETTERS]
+
+    while queue:
+        mode, payload = queue.pop(0)
+        if mode == "surname":
+            surname_prefix = payload
+            try:
+                rows = _search_try(firstname=None, surname=surname_prefix, club=club)
+            except RuntimeError:
+                next_level = _split_prefixes(surname_prefix, depth_limit)
+                if next_level:
+                    queue.extend([("surname", p) for p in next_level])
+                else:
+                    queue.extend([("firstname_under_surname", (surname_prefix, p)) for p in LETTERS])
+                continue
+        elif mode == "firstname_under_surname":
+            surname_prefix, firstname_prefix = payload
+            try:
+                rows = _search_try(firstname=firstname_prefix, surname=surname_prefix, club=club)
+            except RuntimeError:
+                next_level = _split_prefixes(firstname_prefix, depth_limit)
+                if next_level:
+                    queue.extend([("firstname_under_surname", (surname_prefix, p)) for p in next_level])
+                else:
+                    log.warning(f"Skipping oversized bucket: surname='{surname_prefix}', firstname='{firstname_prefix}'")
+                continue
+        else:
+            rows = []
+
+        for r in rows:
+            aid = safe_get(r, "athlete_id")
+            if not aid or aid in seen_ids:
+                continue
+            seen_ids.add(aid)
+            results.append(r)
+
+    return results
+
+
+# --------------------- Robust get_athlete with retries -----------------------
+
+def get_athlete_safe(athlete_id: str, name: str):
+    delay = BASE_PAUSE + random.random() * JITTER
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            details = get_athlete(athlete_id)
+            if isinstance(details, dict) and any(k in details for k in ("gender", "age_group", "pb", "performances")):
+                return athlete_id, name, details
+            else:
+                log.warning(f"get_athlete({athlete_id}) unexpected payload (attempt {attempt}).")
+        except Exception as e:
+            log.warning(f"get_athlete({athlete_id}) attempt {attempt} failed: {e}")
+        time.sleep(delay)
+        delay *= BACKOFF
+    return athlete_id, name, None
+
+
+# ============================== Main =========================================
 
 def populate_database():
-    """Fetch data from Power of 10 and populate the database."""
-    # Create tables if they don't exist
+    """Fetch data from Po10 and upsert into DB for Swansea Harriers Senior/Masters Men."""
     create_tables()
 
-    # Search for Swansea Harriers senior men's team athletes
-    athletes = search_athletes(firstname=None, surname=None, club="Swansea Harriers")
-    print(f"Found {len(athletes)} athletes in Swansea Harriers.")
+    if callable(mark_all_inactive):
+        try:
+            mark_all_inactive()
+        except Exception as e:
+            log.warning(f"mark_all_inactive failed: {e}")
 
-    for athlete in athletes:
-        # Fetch detailed athlete information
-        athlete_details = get_athlete(athlete['athlete_id'])
+    # 1) Search + prefilter
+    athletes = batched_search_swansea(club="Swansea Harriers", depth_limit=3)
+    log.info(f"Fetched {len(athletes)} Swansea Harriers athletes (pre-filter, deduped).")
 
-        # Prepare athlete data for insertion
+    prefiltered = []
+    for r in athletes:
+        sex = (safe_get(r, "sex") or "").strip().lower()
+        age_hint = (safe_get(r, "track") or safe_get(r, "road") or "").strip().lower()
+        if sex.startswith("m"):
+            if any(tok in age_hint for tok in ("sen", "sm", "senior")) or any(tok in age_hint for tok in MASTERS_TOKENS):
+                prefiltered.append(r)
+
+    candidates = prefiltered if prefiltered else athletes
+    if MAX_TO_PROCESS:
+        candidates = candidates[:MAX_TO_PROCESS]
+
+    total = len(candidates)
+    log.info(f"Candidates to fetch (Senior/Masters Men hint): {total}")
+
+    # 2) Concurrent fetch
+    futures, results, failed_ids = [], [], []
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        for a in candidates:
+            athlete_id = safe_get(a, "athlete_id")
+            name = f"{safe_get(a, 'firstname', '')} {safe_get(a, 'surname', '')}".strip()
+            if not athlete_id:
+                continue
+            futures.append(pool.submit(get_athlete_safe, athlete_id, name))
+
+        done = 0
+        for fut in as_completed(futures):
+            done += 1
+            athlete_id, name, details = fut.result()
+            if details is None:
+                failed_ids.append(athlete_id)
+            else:
+                results.append((athlete_id, name, details))
+            if done % LOG_EVERY == 0 or done == total:
+                pct = (done / max(1, total)) * 100
+                log.info(f"[fetch] {done}/{total} ({pct:0.1f}%) fetched; failures so far: {len(failed_ids)}")
+
+    # 3) Write to DB (upserts, active flag, summaries)
+    counts = {
+        "candidates": total,
+        "fetched_ok": len(results),
+        "failed_fetch_details": len(failed_ids),
+        "inserted_athletes": 0,
+        "inserted_performances": 0,
+        "inserted_event_summaries": 0,
+    }
+
+    current_year = date.today().year
+    for idx, (athlete_id, name, details) in enumerate(results, start=1):
+        # Final club/gender/age filter
+        if not is_senior_or_masters_male({"sex": safe_get(details, "gender")}, details):
+            continue
+        club_now = (safe_get(details, "club") or "").lower()
+        if "swansea harriers" not in club_now and "swansea" not in club_now:
+            continue
+
+        # Active if any result in last ACTIVE_YEARS
+        is_active = 1 if has_recent_result(details, years=ACTIVE_YEARS) else 0
+        last_dt = last_result_date(details)
+
+        # Seasonal bests (current year) — split + parkrun
+        sb_map = sb_for_year(details, current_year)  # canon -> (time, date, venue)
+        sb_800           = (sb_map.get("800") or (None, None, None))[0]
+        sb_1500          = (sb_map.get("1500") or (None, None, None))[0]
+        sb_3000          = (sb_map.get("3000") or (None, None, None))[0]
+        sb_5000_track    = (sb_map.get("5000_track") or (None, None, None))[0]
+        sb_5k_road       = (sb_map.get("5k_road") or (None, None, None))[0]
+        sb_10000_track   = (sb_map.get("10000_track") or (None, None, None))[0]
+        sb_10k_road      = (sb_map.get("10k_road") or (None, None, None))[0]
+        sb_hm            = (sb_map.get("half_marathon") or (None, None, None))[0]
+        sb_mar           = (sb_map.get("marathon") or (None, None, None))[0]
+        sb_parkrun       = (sb_map.get("parkrun") or (None, None, None))[0]
+
+        # True PBs (split); also derive legacy pb_5000/pb_10000 by taking min of track/road
+        true_pbs = build_true_pbs(details)
+        # legacy PBs for quick display (generic 5000/10000 min of split)
+        def legacy_pb(event_generic: str) -> str | None:
+            if event_generic == "5000":
+                secs = []
+                for k in ("5000_track", "5k_road"):
+                    if k in true_pbs and true_pbs[k][0]:
+                        secs.append(perf_to_seconds(true_pbs[k][0]))
+                secs = [s for s in secs if s is not None]
+                return seconds_to_display(min(secs)) if secs else None
+            if event_generic == "10000":
+                secs = []
+                for k in ("10000_track", "10k_road"):
+                    if k in true_pbs and true_pbs[k][0]:
+                        secs.append(perf_to_seconds(true_pbs[k][0]))
+                secs = [s for s in secs if s is not None]
+                return seconds_to_display(min(secs)) if secs else None
+            # direct ones
+            if event_generic in ("800", "1500", "3000", "half_marathon", "marathon"):
+                tup = true_pbs.get(event_generic)
+                return tup[0] if tup else None
+            return None
+
+        lead_coach = safe_get(details, "lead coach") or safe_get(details, "lead_coach")
+
         athlete_data = {
-            'athlete_id': athlete['athlete_id'],
-            'name': f"{athlete['firstname']} {athlete['surname']}",
-            'age_group': athlete_details.get('age_group', None),
-            'gender': athlete_details.get('gender', None),
-            'club': athlete_details.get('club', None),
-            'county': athlete_details.get('county', None),
-            'region': athlete_details.get('region', None),
-            'nation': athlete_details.get('nation', None),
-            'lead_coach': athlete_details.get('lead coach', None),
-            'about': athlete_details.get('about', None),
-            'pb_1500': None,
-            'pb_5000': None,
-            'pb_10000': None,
-            'pb_half_marathon': None,
-            'pb_marathon': None,
-            'sb_1500': None,
-            'sb_5000': None,
-            'sb_10000': None,
-            'sb_half_marathon': None,
-            'sb_marathon': None,
-            'best_performance': None,
-            'last_updated': datetime.now().isoformat()
+            "athlete_id": athlete_id,
+            "name": name,
+            "age_group": safe_get(details, "age_group"),
+            "gender": safe_get(details, "gender"),
+            "club": safe_get(details, "club"),
+            "county": safe_get(details, "county"),
+            "region": safe_get(details, "region"),
+            "nation": safe_get(details, "nation"),
+            "lead_coach": lead_coach,
+            "about": safe_get(details, "about"),
+            # PB legacy (generic)
+            "pb_1500": legacy_pb("1500"),
+            "pb_5000": legacy_pb("5000"),
+            "pb_10000": legacy_pb("10000"),
+            "pb_half_marathon": legacy_pb("half_marathon"),
+            "pb_marathon": legacy_pb("marathon"),
+            # SB split (current year)
+            "sb_800": sb_800,
+            "sb_1500": sb_1500,
+            "sb_3000": sb_3000,
+            "sb_5000_track": sb_5000_track,
+            "sb_5k_road": sb_5k_road,
+            "sb_10000_track": sb_10000_track,
+            "sb_10k_road": sb_10k_road,
+            "sb_half_marathon": sb_hm,
+            "sb_marathon": sb_mar,
+            "sb_parkrun": sb_parkrun,
+            "best_performance": None,
+            "last_updated": datetime.now().isoformat(),
+            "last_seen": datetime.now().isoformat(),
+            "active": is_active,
+            "last_result_date": last_dt.isoformat() if last_dt else None,
         }
 
-        # Extract personal bests and seasonal bests
-        for pb in athlete_details.get('pbs', []):
-            event = pb['event'].lower()
-            if '1500' in event:
-                athlete_data['pb_1500'] = pb['value']
-            elif '5000' in event or '5k' in event:
-                athlete_data['pb_5000'] = pb['value']
-            elif '10000' in event or '10k' in event:
-                athlete_data['pb_10000'] = pb['value']
-            elif 'half' in event:
-                athlete_data['pb_half_marathon'] = pb['value']
-            elif 'marathon' in event:
-                athlete_data['pb_marathon'] = pb['value']
+        try:
+            add_athlete(athlete_data)
+            counts["inserted_athletes"] += 1
+        except Exception as e:
+            log.warning(f"add_athlete({athlete_id}) failed: {e}")
 
-        # Insert athlete data into the database
-        add_athlete(athlete_data)
-
-        # Insert performances into the database
-        for performance in athlete_details.get('performances', []):
-            performance_data = {
-                'athlete_id': athlete['athlete_id'],
-                'event': performance['event'],
-                'performance': performance['value'],
-                'date': performance['date'],
-                'venue': performance['venue'],
-                'meeting': performance['meeting']
+        # Raw performances (keep for history/audit)
+        for perf in safe_get(details, "performances", []) or []:
+            value = safe_get(perf, "value")
+            if not value:
+                continue
+            perf_row = {
+                "athlete_id": athlete_id,
+                "event": safe_get(perf, "event"),
+                "performance": value,
+                "date": safe_get(perf, "date"),
+                "venue": safe_get(perf, "venue"),
+                "meeting": safe_get(perf, "meeting"),
             }
-            add_performance(performance_data)
+            try:
+                add_performance(perf_row)
+                counts["inserted_performances"] += 1
+            except Exception as e:
+                log.warning(f"add_performance({athlete_id}, {perf_row['event']}) failed: {e}")
 
-    print("Database population complete!")
+        # Per-event summaries (recent = last 24 months; includes SB with date/venue)
+        for ev in build_event_summary(details, RECENT_MONTHS):
+            try:
+                add_event_summary({
+                    "athlete_id": athlete_id,
+                    "event": ev["event"],
+                    "pb_value": ev["pb_value"],
+                    "pb_year": ev["pb_year"],
+                    "recent_best_value": ev["recent_best_value"],
+                    "recent_best_date": ev["recent_best_date"],
+                    "recent_best_venue": ev["recent_best_venue"],
+                    "sb_value": ev["sb_value"],
+                    "sb_date": ev["sb_date"],
+                    "sb_venue": ev["sb_venue"],
+                })
+                counts["inserted_event_summaries"] += 1
+            except Exception as e:
+                log.warning(f"add_event_summary({athlete_id}, {ev['event']}) failed: {e}")
+
+        if idx % LOG_EVERY == 0 or idx == len(results):
+            pct = (idx / max(1, len(results))) * 100
+            log.info(f"[write] {idx}/{len(results)} ({pct:0.1f}%) | "
+                     f"athletes={counts['inserted_athletes']}, perfs={counts['inserted_performances']}, "
+                     f"summaries={counts['inserted_event_summaries']}")
+
+    # 4) Summary report
+    report = {
+        "timestamp": datetime.now().isoformat(),
+        **counts,
+        "max_workers": MAX_WORKERS,
+        "base_pause": BASE_PAUSE,
+        "jitter": JITTER,
+        "log_path": LOG_PATH,
+        "active_years": ACTIVE_YEARS,
+        "recent_months": RECENT_MONTHS,
+    }
+    report_path = os.path.join(DATA_DIR, REPORT_NAME)
+    with open(report_path, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+
+    log.info("Run complete.")
+    for k, v in counts.items():
+        log.info(f"{k}: {v}")
+    log.info(f"Wrote report to {os.path.abspath(report_path)}")
+
+
+# ============================ CLI entrypoint =================================
+
+if __name__ == "__main__":
+    populate_database()
