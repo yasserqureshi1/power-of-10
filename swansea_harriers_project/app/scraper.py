@@ -44,6 +44,22 @@ MAX_TO_PROCESS = None
 ACTIVE_YEARS   = 5         # active flag if any result in last 5 years
 RECENT_MONTHS  = 24        # event_summaries "recent best" window (24 months)
 
+# --- NEW: search breadth & force-includes ------------------------------------
+# Po10 search is fuzzy per page; we query a few club aliases to avoid misses.
+CLUB_ALIASES = [
+    "Swansea Harriers",
+    "Swansea",             # catches some profiles that show "Swansea" in search list
+    "Swansea Harriers AC", # seen occasionally
+]
+
+# Names we absolutely want to include even if club search misses them.
+# (firstname, surname) case-insensitive
+ENSURE_NAMES = [
+    ("kristian", "jones"),
+    ("dafydd", "jones"),
+    ("michael", "kallenberg"),
+]
+
 # ============================== Logging ======================================
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
@@ -153,7 +169,7 @@ def has_recent_result(details: dict, years: int) -> bool:
             return True
     return False
 
-# --- Canonical events (split road vs track) -----------------------------------
+# --- Canonical events (STRICT, split road vs track) --------------------------
 
 CANON_EVENTS_ORDER = [
     "800", "1500", "3000",
@@ -175,66 +191,46 @@ CANON_TO_LABEL = {
     "parkrun": "parkrun",
 }
 
-def normalise_event(event_raw: str) -> str | None:
-    """
-    Map Po10 event labels to our canonical set (road vs track split).
-    """
-    if not event_raw:
+_EVENT_PATTERNS = [
+    (re.compile(r"\b800m\b|\b800\b", re.I),             "800"),
+    (re.compile(r"\b1500m\b|\b1500\b", re.I),           "1500"),
+    (re.compile(r"\b3000m\b|\b3[, ]?000m?\b|\b3000\b", re.I), "3000"),
+    (re.compile(r"\b5000m\b|\b5[, ]?000m?\b", re.I),    "5000_track"),
+    (re.compile(r"\b10000m\b|\b10[, ]?000m?\b", re.I),  "10000_track"),
+    (re.compile(r"\b5k\b|\b5\s?km\b|\b5\s?kilomet(re|er)s?\b", re.I),   "5k_road"),
+    (re.compile(r"\b10k\b|\b10\s?km\b|\b10\s?kilomet(re|er)s?\b", re.I),"10k_road"),
+    (re.compile(r"\bparkrun\b", re.I),                  "parkrun"),
+    (re.compile(r"\bhalf(?:\s|-)?marathon\b|\bhm\b", re.I), "half_marathon"),
+    (re.compile(r"\bmarathon\b|\bmar\b(?!\w)", re.I),   "marathon"),
+]
+
+def classify_event(event_name: str) -> str | None:
+    if not event_name:
         return None
-    e = event_raw.strip().lower()
-
-    # distinct labels first
-    if "parkrun" in e:
-        return "parkrun"
-    if "half" in e or e.startswith("hm"):
-        return "half_marathon"
-    if "marathon" in e and "half" not in e:
-        return "marathon"
-
-    # road vs track splits
-    if "5k" in e:
-        return "5k_road"
-    if "5000" in e or "5,000" in e:
-        return "5000_track"
-
-    if "10k" in e:
-        return "10k_road"
-    if "10000" in e or "10,000" in e:
-        return "10000_track"
-
-    # remaining track MD
-    if "800" in e:
-        return "800"
-    if "3000" in e or "3k" in e:
-        return "3000"
-    if "1500" in e:
-        return "1500"
-
+    e = event_name.strip()
+    for pat, canon in _EVENT_PATTERNS:
+        if pat.search(e):
+            if canon == "5k_road" and not re.search(r"\b5k\b|\b5\s?km\b", e, re.I):
+                continue
+            if canon == "10k_road" and not re.search(r"\b10k\b|\b10\s?km\b", e, re.I):
+                continue
+            return canon
     return None
 
 # --- PB & SB builders ---------------------------------------------------------
 
 def build_true_pbs(details: dict) -> dict:
-    """
-    Merge PBs from the 'pb' list and from all 'performances', taking the minimum
-    per canonical event (with road/track split). Returns {canon: (disp_string, year_or_None)}.
-    """
-    from math import isclose
     best_sec = {}
     source_perf = []
-
-    # from PBs section
     for pb in (details.get("pb") or []):
-        canon = normalise_event(safe_get(pb, "event"))
+        canon = classify_event(safe_get(pb, "event"))
         val = perf_to_seconds(safe_get(pb, "value"))
         if not canon or val is None:
             continue
         if canon not in best_sec or val < best_sec[canon]:
             best_sec[canon] = val
-
-    # from performances
     for perf in (details.get("performances") or []):
-        canon = normalise_event(safe_get(perf, "event"))
+        canon = classify_event(safe_get(perf, "event"))
         if not canon:
             continue
         sec = perf_to_seconds(safe_get(perf, "value"))
@@ -244,8 +240,6 @@ def build_true_pbs(details: dict) -> dict:
         source_perf.append((canon, sec, d))
         if canon not in best_sec or sec < best_sec[canon]:
             best_sec[canon] = sec
-
-    # infer PB year by matching seconds (tiny tolerance)
     pb_map = {}
     for canon, sec in best_sec.items():
         year = None
@@ -257,14 +251,10 @@ def build_true_pbs(details: dict) -> dict:
     return pb_map
 
 def sb_for_year(details: dict, year: int) -> dict:
-    """
-    Seasonal best per canonical event for a given year.
-    Returns { canon: (disp_time, date_iso, venue) }.
-    """
     best = {}
     best_sec = {}
     for p in details.get("performances") or []:
-        canon = normalise_event(safe_get(p, "event"))
+        canon = classify_event(safe_get(p, "event"))
         if not canon:
             continue
         d = parse_po10_date(safe_get(p, "date"))
@@ -279,19 +269,11 @@ def sb_for_year(details: dict, year: int) -> dict:
     return best
 
 def build_event_summary(details: dict, recent_months: int = RECENT_MONTHS) -> list[dict]:
-    """
-    One row per canonical event (split road/track):
-      { event, pb_value, pb_year,
-        recent_best_value, recent_best_date, recent_best_venue,
-        sb_value, sb_date, sb_venue }
-    """
     true_pbs = build_true_pbs(details)
-
-    # recent window (last N months)
     cutoff = date_cutoff_months(recent_months)
-    recent_best_by_event = {}  # canon -> (sec, disp, date_iso, venue)
+    recent_best_by_event = {}
     for perf in safe_get(details, "performances", []) or []:
-        canon = normalise_event(safe_get(perf, "event"))
+        canon = classify_event(safe_get(perf, "event"))
         if not canon:
             continue
         sec = perf_to_seconds(safe_get(perf, "value"))
@@ -303,10 +285,8 @@ def build_event_summary(details: dict, recent_months: int = RECENT_MONTHS) -> li
             current = recent_best_by_event.get(canon)
             if (current is None) or (sec < current[0]):
                 recent_best_by_event[canon] = (sec, seconds_to_display(sec), d.isoformat(), venue)
-
-    # season bests (current season)
     current_year = date.today().year
-    sb_map = sb_for_year(details, current_year)  # canon -> (disp, date, venue)
+    sb_map = sb_for_year(details, current_year)
 
     rows = []
     for canon in CANON_EVENTS_ORDER:
@@ -326,15 +306,14 @@ def build_event_summary(details: dict, recent_months: int = RECENT_MONTHS) -> li
         })
     return rows
 
-
 # ------------------------- Adaptive batched search ----------------------------
 
 LETTERS = [chr(c) for c in range(ord('a'), ord('z') + 1)]
 
-def _search_try(firstname=None, surname=None, club="Swansea Harriers"):
+def _search_try(firstname=None, surname=None, club=None):
     try:
         res = search_athletes(firstname=firstname, surname=surname, club=club)
-        time.sleep(0.15 + random.random() * 0.2)  # polite delay between *batches*
+        time.sleep(0.15 + random.random() * 0.2)
         return res or []
     except Exception as e:
         msg = str(e).lower()
@@ -342,7 +321,9 @@ def _search_try(firstname=None, surname=None, club="Swansea Harriers"):
             raise RuntimeError("Too many athletes")
         if "no athletes match" in msg:
             return []
-        log.warning(f"search_athletes failed for firstname={firstname}, surname={surname}: {e}")
+        logging.getLogger(__name__).warning(
+            f"search_athletes failed for firstname={firstname}, surname={surname}, club={club}: {e}"
+        )
         return []
 
 def _split_prefixes(prefix: str, depth_limit: int):
@@ -350,50 +331,68 @@ def _split_prefixes(prefix: str, depth_limit: int):
         return []
     return [prefix + ch for ch in LETTERS]
 
-def batched_search_swansea(club="Swansea Harriers", depth_limit=3):
+def batched_search_multi_clubs(clubs, depth_limit=3):
     """
-    Adaptive surname/firstname prefix search with dedupe.
+    Run the adaptive prefix search across several club aliases; dedupe by athlete_id.
     """
     seen_ids = set()
     results = []
-    queue = [("surname", p) for p in LETTERS]
-
-    while queue:
-        mode, payload = queue.pop(0)
-        if mode == "surname":
-            surname_prefix = payload
-            try:
-                rows = _search_try(firstname=None, surname=surname_prefix, club=club)
-            except RuntimeError:
-                next_level = _split_prefixes(surname_prefix, depth_limit)
-                if next_level:
-                    queue.extend([("surname", p) for p in next_level])
-                else:
-                    queue.extend([("firstname_under_surname", (surname_prefix, p)) for p in LETTERS])
-                continue
-        elif mode == "firstname_under_surname":
-            surname_prefix, firstname_prefix = payload
-            try:
-                rows = _search_try(firstname=firstname_prefix, surname=surname_prefix, club=club)
-            except RuntimeError:
-                next_level = _split_prefixes(firstname_prefix, depth_limit)
-                if next_level:
-                    queue.extend([("firstname_under_surname", (surname_prefix, p)) for p in next_level])
-                else:
-                    log.warning(f"Skipping oversized bucket: surname='{surname_prefix}', firstname='{firstname_prefix}'")
-                continue
-        else:
-            rows = []
-
-        for r in rows:
-            aid = safe_get(r, "athlete_id")
-            if not aid or aid in seen_ids:
-                continue
-            seen_ids.add(aid)
-            results.append(r)
-
+    for club in clubs:
+        queue = [("surname", p) for p in LETTERS]
+        while queue:
+            mode, payload = queue.pop(0)
+            if mode == "surname":
+                surname_prefix = payload
+                try:
+                    rows = _search_try(firstname=None, surname=surname_prefix, club=club)
+                except RuntimeError:
+                    next_level = _split_prefixes(surname_prefix, depth_limit)
+                    if next_level:
+                        queue.extend([("surname", p) for p in next_level])
+                    else:
+                        queue.extend([("firstname_under_surname", (surname_prefix, p)) for p in LETTERS])
+                    continue
+            elif mode == "firstname_under_surname":
+                surname_prefix, firstname_prefix = payload
+                try:
+                    rows = _search_try(firstname=firstname_prefix, surname=surname_prefix, club=club)
+                except RuntimeError:
+                    next_level = _split_prefixes(firstname_prefix, depth_limit)
+                    if next_level:
+                        queue.extend([("firstname_under_surname", (surname_prefix, p)) for p in next_level])
+                    else:
+                        log.warning(f"Skipping oversized bucket: club='{club}', surname='{surname_prefix}', firstname='{firstname_prefix}'")
+                    continue
+            else:
+                rows = []
+            for r in rows:
+                aid = safe_get(r, "athlete_id")
+                if not aid or aid in seen_ids:
+                    continue
+                seen_ids.add(aid)
+                results.append(r)
     return results
 
+def ensure_by_names(existing_rows: list[dict], names: list[tuple[str, str]]) -> list[dict]:
+    """
+    Ensure specific (firstname, surname) appear by doing an extra *name-only* search (no club),
+    then filtering by profile club text containing 'swansea'.
+    """
+    present_ids = {safe_get(r, "athlete_id") for r in existing_rows}
+    added = []
+    for fn, sn in names:
+        rows = _search_try(firstname=fn, surname=sn, club=None)  # broad
+        for r in rows:
+            aid = safe_get(r, "athlete_id")
+            if not aid or aid in present_ids:
+                continue
+            # Profile check for Swansea in club text (done later when fetching details),
+            # but we’ll tentatively add here so we fetch the profile.
+            added.append(r)
+            present_ids.add(aid)
+    if added:
+        log.info(f"Force-include by name added {len(added)} candidate(s): {[f'{safe_get(a,'firstname','?')} {safe_get(a,'surname','?')}' for a in added]}")
+    return existing_rows + added
 
 # --------------------- Robust get_athlete with retries -----------------------
 
@@ -412,7 +411,6 @@ def get_athlete_safe(athlete_id: str, name: str):
         delay *= BACKOFF
     return athlete_id, name, None
 
-
 # ============================== Main =========================================
 
 def populate_database():
@@ -425,16 +423,19 @@ def populate_database():
         except Exception as e:
             log.warning(f"mark_all_inactive failed: {e}")
 
-    # 1) Search + prefilter
-    athletes = batched_search_swansea(club="Swansea Harriers", depth_limit=3)
-    log.info(f"Fetched {len(athletes)} Swansea Harriers athletes (pre-filter, deduped).")
+    # 1) Search across club aliases + prefilter
+    athletes = batched_search_multi_clubs(CLUB_ALIASES, depth_limit=3)
+    log.info(f"Fetched {len(athletes)} Swansea aliases athletes (pre-filter, deduped).")
+
+    # ensure must-have names even if club search missed them
+    athletes = ensure_by_names(athletes, ENSURE_NAMES)
 
     prefiltered = []
     for r in athletes:
         sex = (safe_get(r, "sex") or "").strip().lower()
         age_hint = (safe_get(r, "track") or safe_get(r, "road") or "").strip().lower()
         if sex.startswith("m"):
-            if any(tok in age_hint for tok in ("sen", "sm", "senior")) or any(tok in age_hint for tok in MASTERS_TOKENS):
+            if any(tok in age_hint for tok in ("sen", "sm", "senior", "u23")) or any(tok in age_hint for tok in MASTERS_TOKENS):
                 prefiltered.append(r)
 
     candidates = prefiltered if prefiltered else athletes
@@ -482,7 +483,8 @@ def populate_database():
         if not is_senior_or_masters_male({"sex": safe_get(details, "gender")}, details):
             continue
         club_now = (safe_get(details, "club") or "").lower()
-        if "swansea harriers" not in club_now and "swansea" not in club_now:
+        # profile must contain 'swansea' somewhere to count
+        if "swansea" not in club_now:
             continue
 
         # Active if any result in last ACTIVE_YEARS
@@ -502,25 +504,25 @@ def populate_database():
         sb_mar           = (sb_map.get("marathon") or (None, None, None))[0]
         sb_parkrun       = (sb_map.get("parkrun") or (None, None, None))[0]
 
-        # True PBs (split); also derive legacy pb_5000/pb_10000 by taking min of track/road
+        # True PBs (split); derive legacy generic 5000/10000 as min(track/road)
         true_pbs = build_true_pbs(details)
-        # legacy PBs for quick display (generic 5000/10000 min of split)
         def legacy_pb(event_generic: str) -> str | None:
             if event_generic == "5000":
                 secs = []
                 for k in ("5000_track", "5k_road"):
-                    if k in true_pbs and true_pbs[k][0]:
-                        secs.append(perf_to_seconds(true_pbs[k][0]))
+                    tup = true_pbs.get(k)
+                    if tup and tup[0]:
+                        secs.append(perf_to_seconds(tup[0]))
                 secs = [s for s in secs if s is not None]
                 return seconds_to_display(min(secs)) if secs else None
             if event_generic == "10000":
                 secs = []
                 for k in ("10000_track", "10k_road"):
-                    if k in true_pbs and true_pbs[k][0]:
-                        secs.append(perf_to_seconds(true_pbs[k][0]))
+                    tup = true_pbs.get(k)
+                    if tup and tup[0]:
+                        secs.append(perf_to_seconds(tup[0]))
                 secs = [s for s in secs if s is not None]
                 return seconds_to_display(min(secs)) if secs else None
-            # direct ones
             if event_generic in ("800", "1500", "3000", "half_marathon", "marathon"):
                 tup = true_pbs.get(event_generic)
                 return tup[0] if tup else None
@@ -534,11 +536,7 @@ def populate_database():
             "age_group": safe_get(details, "age_group"),
             "gender": safe_get(details, "gender"),
             "club": safe_get(details, "club"),
-            "county": safe_get(details, "county"),
-            "region": safe_get(details, "region"),
             "nation": safe_get(details, "nation"),
-            "lead_coach": lead_coach,
-            "about": safe_get(details, "about"),
             # PB legacy (generic)
             "pb_1500": legacy_pb("1500"),
             "pb_5000": legacy_pb("5000"),
@@ -588,7 +586,7 @@ def populate_database():
             except Exception as e:
                 log.warning(f"add_performance({athlete_id}, {perf_row['event']}) failed: {e}")
 
-        # Per-event summaries (recent = last 24 months; includes SB with date/venue)
+        # Per-event summaries
         for ev in build_event_summary(details, RECENT_MONTHS):
             try:
                 add_event_summary({

@@ -1,0 +1,17 @@
+/* static/css/styles.css */
+:root { color-scheme: light dark; }
+body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 24px; }
+.container { max-width: 1200px; margin: 0 auto; }
+.site-header h1 { margin: 0 0 16px; font-size: 24px; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; align-items: end; }
+select, button, input[type=checkbox] { font-size: 14px; padding: 6px 8px; }
+.tabs { display:flex; gap:8px; margin: 12px 0; }
+.tab { padding:6px 10px; border:1px solid #ddd; background:#f7f7f7; cursor:pointer; }
+.tab.active { background:#fff; font-weight:600; }
+.tabpane { display:none; }
+.tabpane.active { display:block; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid #e5e5e5; padding: 8px; text-align: left; font-size: 14px; }
+thead th { position: sticky; top: 0; background: var(--bg, #fff); }
+th.sortable { cursor: pointer; }
+.sub { margin-bottom: 28px; }

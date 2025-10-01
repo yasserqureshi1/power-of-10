@@ -55,11 +55,7 @@ def create_tables():
         age_group TEXT,
         gender TEXT,
         club TEXT,
-        county TEXT,
-        region TEXT,
         nation TEXT,
-        lead_coach TEXT,
-        about TEXT,
         -- PB (generic legacy fields)
         pb_1500 TEXT,
         pb_5000 TEXT,

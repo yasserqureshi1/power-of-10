@@ -41,3 +41,8 @@ Flask==3.0.3          # when you’re ready for the web UI
 APScheduler==3.10.4   # when you’re ready to automate
 setuptools>=65
 wheel>=0.41
+
+gunicorn==21.2.0
+Werkzeug==3.0.4
+psycopg2-binary==2.9.9   # only if you’ll use Postgres on Render
+python-dotenv==1.0.1

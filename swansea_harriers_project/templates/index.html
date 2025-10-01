@@ -1,9 +1,177 @@
 {% extends "base.html" %}
+{% block title %}Rankings{% endblock %}
 {% block content %}
-<h1>Swansea Harriers Senior Men</h1>
-<ul>
-  {% for a in athletes %}
-    <li><a href="{{ url_for('main.athlete', athlete_id=a.athlete_id) }}">{{ a.name }}</a></li>
-  {% endfor %}
-</ul>
+<section class="controls">
+  <div>
+    <label>Event:
+      <select id="event">
+        {% for ev in events %}
+          <option value="{{ev}}">{{ labels[ev] }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <div>
+    <label>Only active
+      <input type="checkbox" id="only_active" checked />
+    </label>
+  </div>
+  <div style="align-self:center">
+    <button id="go">Load</button>
+    <button id="refresh">Refresh DB (local)</button>
+  </div>
+</section>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="all">All active (umbrella)</button>
+  <button class="tab" data-tab="byage">By age group</button>
+</nav>
+
+<section id="tab-all" class="tabpane active">
+  <h2 id="title-all"></h2>
+  <table id="tbl-all">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Name</th><th>Age</th><th>Club</th>
+        <th data-sort="pb_seconds" class="sortable">PB</th>
+        <th>PB Year</th>
+        <th data-sort="sb_seconds" class="sortable">Season Best</th>
+        <th>SB Date</th><th>SB Venue</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</section>
+
+<section id="tab-byage" class="tabpane">
+  <h2 id="title-byage"></h2>
+  <div id="byage-container"></div>
+</section>
+
+<script>
+const LABELS = {{ labels|tojson }};
+const ORDER = ["SEN","V35","V40","V45","V50"];
+
+function qs(id){ return document.getElementById(id); }
+function getEventLabel(ev){ return LABELS[ev] || ev; }
+
+function makeRow(r, i=null) {
+  const tr = document.createElement('tr');
+  const idx = (i !== null) ? `<td>${i+1}</td>` : '<td></td>';
+  tr.innerHTML = `${idx}
+    <td>${r.name}</td><td>${r.age_group||''}</td><td>${r.club||''}</td>
+    <td data-sec="${r.pb_seconds ?? ''}">${r.pb_value || ''}</td>
+    <td>${r.pb_year || ''}</td>
+    <td data-sec="${r.sb_seconds ?? ''}">${r.sb_value || ''}</td>
+    <td>${r.sb_date || ''}</td><td>${r.sb_venue || ''}</td>`;
+  return tr;
+}
+
+function sortBySeconds(rows, key, asc=true){
+  return rows.slice().sort((a,b)=>{
+    const av = a[key]; const bv = b[key];
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1; // nulls last
+    if (bv == null) return -1;
+    return asc ? (av - bv) : (bv - av);
+  });
+}
+
+function renderAll(ev, rows){
+  qs('title-all').textContent = `${getEventLabel(ev)} — All active`;
+  const tbody = qs('tbl-all').tBodies[0]; tbody.innerHTML = '';
+  rows.forEach((r, i)=> tbody.appendChild(makeRow(r, i)));
+
+  // click-to-sort on PB/SB columns
+  document.querySelectorAll('#tbl-all th.sortable').forEach(th=>{
+    th.onclick = ()=>{
+      const key = th.dataset.sort;
+      const currentAsc = th.dataset.asc !== 'false';
+      const sorted = sortBySeconds(rows, key, currentAsc);
+      tbody.innerHTML = '';
+      sorted.forEach((r, i)=> tbody.appendChild(makeRow(r, i)));
+      th.dataset.asc = (!currentAsc).toString();
+    };
+  });
+}
+
+function renderByAge(ev, groups){
+  qs('title-byage').textContent = `${getEventLabel(ev)} — By age group`;
+  const wrap = qs('byage-container'); wrap.innerHTML = '';
+
+  ORDER.forEach(age=>{
+    const rows = groups[age] || [];
+    if (!rows.length) return;
+    const sec = document.createElement('section');
+    sec.innerHTML = `<h3>${age}</h3>
+      <table class="sub">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Name</th><th>Age</th><th>Club</th>
+            <th data-sort="pb_seconds" class="sortable">PB</th>
+            <th>PB Year</th>
+            <th data-sort="sb_seconds" class="sortable">Season Best</th>
+            <th>SB Date</th><th>SB Venue</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>`;
+    const tb = sec.querySelector('tbody');
+    rows.forEach((r,i)=> tb.appendChild(makeRow(r, i)));
+    wrap.appendChild(sec);
+
+    // enable sorting within each age table
+    sec.querySelectorAll('th.sortable').forEach(th=>{
+      th.onclick = ()=>{
+        const key = th.dataset.sort;
+        const currentAsc = th.dataset.asc !== 'false';
+        const sorted = sortBySeconds(rows, key, currentAsc);
+        tb.innerHTML = '';
+        sorted.forEach((r, i)=> tb.appendChild(makeRow(r, i)));
+        th.dataset.asc = (!currentAsc).toString();
+      };
+    });
+  });
+}
+
+async function load() {
+  const ev = qs('event').value;
+  const onlyActive = qs('only_active').checked;
+  const url = `/api/table/event?event=${encodeURIComponent(ev)}&only_active=${onlyActive}`;
+  const resp = await fetch(url);
+  const payload = await resp.json();
+  renderAll(payload.event, payload.rows);
+  renderByAge(payload.event, payload.groups);
+}
+
+// tabs
+document.querySelectorAll('.tab').forEach(btn=>{
+  btn.onclick = ()=>{
+    document.querySelectorAll('.tab').forEach(b=> b.classList.remove('active'));
+    document.querySelectorAll('.tabpane').forEach(p=> p.classList.remove('active'));
+    btn.classList.add('active');
+    qs('tab-' + btn.dataset.tab).classList.add('active');
+  };
+});
+
+qs('go').addEventListener('click', load);
+
+qs('refresh').addEventListener('click', async () => {
+  // local-only refresh (runs scraper in background)
+  qs('refresh').disabled = true;
+  try {
+    await fetch('/refresh', { method: 'POST' });
+    alert('Refresh started (running in background). Check logs.');
+  } catch (e) {
+    alert('Failed to start refresh.');
+  } finally {
+    qs('refresh').disabled = false;
+  }
+});
+
+// auto-load once on first visit
+load();
+</script>
 {% endblock %}
