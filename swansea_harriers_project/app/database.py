@@ -18,8 +18,13 @@ if IS_POSTGRES:
     import psycopg2
     import psycopg2.extras
 else:
-    # SQLite fallback for local dev
-    DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "athletes.db")
+    # SQLite fallback for local dev - extract path from DATABASE_URL
+    if DATABASE_URL.startswith("sqlite:///"):
+        # Remove 'sqlite:///' prefix to get the file path
+        DB_PATH = DATABASE_URL.replace("sqlite:///", "")
+    else:
+        # Default fallback
+        DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "athletes.db")
 
 
 # ------------------------------ Connections ----------------------------------
@@ -32,7 +37,10 @@ def get_connection():
         conn = psycopg2.connect(DATABASE_URL)
         return conn
     else:
-        os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+        # Create directory for database file if it doesn't exist
+        db_dir = os.path.dirname(DB_PATH)
+        if db_dir:  # Only create directory if path contains a directory
+            os.makedirs(db_dir, exist_ok=True)
         conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
@@ -219,18 +227,12 @@ def create_tables():
         ON performances (athlete_id, event, performance, date, meeting);
         """)
         
-        if not index_exists(conn, "idx_ath_active"):
-            cur.execute("CREATE INDEX idx_ath_active ON athletes (active);")
-        if not index_exists(conn, "idx_ath_club"):
-            cur.execute("CREATE INDEX idx_ath_club ON athletes (club);")
-        if not index_exists(conn, "idx_ath_last_result_date"):
-            cur.execute("CREATE INDEX idx_ath_last_result_date ON athletes (last_result_date);")
-        if not index_exists(conn, "idx_perf_athlete"):
-            cur.execute("CREATE INDEX idx_perf_athlete ON performances (athlete_id);")
-        if not index_exists(conn, "idx_perf_date"):
-            cur.execute("CREATE INDEX idx_perf_date ON performances (date);")
-        if not index_exists(conn, "idx_event_summ_event"):
-            cur.execute("CREATE INDEX idx_event_summ_event ON event_summaries (event);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_ath_active ON athletes (active);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_ath_club ON athletes (club);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_ath_last_result_date ON athletes (last_result_date);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_perf_athlete ON performances (athlete_id);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_perf_date ON performances (date);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_event_summ_event ON event_summaries (event);")
     
     conn.commit()
     conn.close()

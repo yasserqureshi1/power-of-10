@@ -40,7 +40,7 @@ jobs:
   - type: cron
     name: scraper-refresh
     runtime: docker
-    schedule: "0 2 * * 1,4"  # Run at 2 AM on Mondays and Thursdays
+    schedule: "0 2 * * 2"  # Run at 2 AM every Tuesday
     branch: Initial-architechture  # or master
     dockerfilePath: ./Dockerfile
     dockerCommand: python -m app.scraper

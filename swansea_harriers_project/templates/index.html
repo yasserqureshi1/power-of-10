@@ -5,30 +5,52 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Swansea Harriers Senior Men Rankings</title>
     <style>
+        :root {
+            --bg-primary: #0a0e27;
+            --bg-secondary: #1a1f3a;
+            --bg-accent: #252b4a;
+            --accent-blue: #00d4ff;
+            --accent-green: #00ff88;
+            --accent-orange: #ff6b35;
+            --text-primary: #e8eaf6;
+            --text-secondary: #b0b8d4;
+            --border-color: #2d3456;
+            --hover-bg: #2a3050;
+        }
+        
         * { box-sizing: border-box; margin: 0; padding: 0; }
         
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            background: #f5f5f5;
-            color: #333;
+            background: var(--bg-primary);
+            color: var(--text-primary);
             line-height: 1.6;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
         }
         
         header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
+            background: linear-gradient(135deg, rgba(0, 212, 255, 0.1) 0%, rgba(0, 255, 136, 0.1) 100%);
+            border-bottom: 2px solid var(--accent-blue);
+            color: var(--text-primary);
             padding: 2rem 1rem;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            box-shadow: 0 4px 20px rgba(0, 212, 255, 0.2);
         }
         
         header h1 {
             font-size: 2rem;
             margin-bottom: 0.5rem;
+            background: linear-gradient(135deg, var(--accent-blue) 0%, var(--accent-green) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
         }
         
         header p {
             opacity: 0.9;
             font-size: 0.95rem;
+            color: var(--text-secondary);
         }
         
         .container {
@@ -38,11 +60,12 @@
         }
         
         .controls {
-            background: white;
+            background: var(--bg-secondary);
             padding: 1.5rem;
             margin: 1.5rem auto;
-            border-radius: 8px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            border-radius: 12px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
             display: flex;
             flex-wrap: wrap;
             gap: 1rem;
@@ -52,33 +75,43 @@
         .controls label {
             font-weight: 500;
             margin-right: 0.5rem;
+            color: var(--text-primary);
         }
         
         .controls select, .controls input[type="checkbox"] {
             font-size: 1rem;
+            background: var(--bg-accent);
+            color: var(--text-primary);
+            border: 1px solid var(--border-color);
+            padding: 0.5rem;
+            border-radius: 6px;
         }
         
         .controls button {
-            background: #667eea;
-            color: white;
+            background: linear-gradient(135deg, var(--accent-blue) 0%, var(--accent-green) 50%);
+            color: var(--bg-primary);
             border: none;
             padding: 0.6rem 1.2rem;
-            border-radius: 5px;
+            border-radius: 6px;
             cursor: pointer;
             font-size: 0.95rem;
-            transition: background 0.2s;
+            font-weight: 600;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
         }
         
         .controls button:hover {
-            background: #5568d3;
+            box-shadow: 0 0 20px rgba(0, 212, 255, 0.5);
+            transform: translateY(-2px);
         }
         
         .controls button.secondary {
-            background: #48bb78;
+            background: var(--accent-orange);
         }
         
         .controls button.secondary:hover {
-            background: #38a169;
+            box-shadow: 0 0 20px rgba(255, 107, 53, 0.5);
         }
         
         .age-filters {
@@ -89,22 +122,26 @@
         
         .age-chip {
             padding: 0.4rem 0.8rem;
-            background: #e2e8f0;
-            border: 2px solid transparent;
+            background: var(--bg-accent);
+            border: 2px solid var(--border-color);
             border-radius: 20px;
             cursor: pointer;
             font-size: 0.9rem;
             transition: all 0.2s;
+            color: var(--text-secondary);
         }
         
         .age-chip.active {
-            background: #667eea;
-            color: white;
-            border-color: #667eea;
+            background: linear-gradient(135deg, var(--accent-blue) 0%, var(--accent-green) 100%);
+            color: var(--bg-primary);
+            border-color: var(--accent-blue);
+            font-weight: 600;
+            box-shadow: 0 0 15px rgba(0, 212, 255, 0.4);
         }
         
         .age-chip:hover {
-            border-color: #667eea;
+            border-color: var(--accent-blue);
+            color: var(--text-primary);
         }
         
         .tabs {
@@ -117,31 +154,36 @@
         
         .tabs button {
             padding: 0.7rem 1.2rem;
-            background: white;
-            border: none;
-            border-bottom: 3px solid transparent;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
             cursor: pointer;
             font-size: 0.95rem;
             white-space: nowrap;
             transition: all 0.2s;
+            color: var(--text-secondary);
         }
         
         .tabs button:hover {
-            background: #f7fafc;
+            background: var(--hover-bg);
+            color: var(--text-primary);
         }
         
         .tabs button.active {
-            border-bottom-color: #667eea;
-            color: #667eea;
-            font-weight: 600;
+            background: linear-gradient(135deg, var(--accent-blue) 0%, var(--accent-green) 100%);
+            color: var(--bg-primary);
+            font-weight: 700;
+            border-color: var(--accent-blue);
+            box-shadow: 0 4px 15px rgba(0, 212, 255, 0.4);
         }
         
         .tab-content {
             display: none;
-            background: white;
+            background: var(--bg-secondary);
             padding: 1.5rem;
-            border-radius: 8px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            border-radius: 12px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
             margin-bottom: 2rem;
         }
         
@@ -151,7 +193,7 @@
         
         .tab-content h2 {
             margin-bottom: 1rem;
-            color: #667eea;
+            color: var(--accent-blue);
         }
         
         table {
@@ -161,7 +203,7 @@
         }
         
         thead {
-            background: #f7fafc;
+            background: var(--bg-accent);
             position: sticky;
             top: 0;
         }
@@ -169,14 +211,18 @@
         th {
             padding: 0.8rem;
             text-align: left;
-            font-weight: 600;
-            border-bottom: 2px solid #e2e8f0;
+            font-weight: 700;
+            border-bottom: 2px solid var(--border-color);
             cursor: pointer;
             user-select: none;
+            color: var(--accent-blue);
+            text-transform: uppercase;
+            font-size: 0.8rem;
+            letter-spacing: 0.5px;
         }
         
         th.sortable:hover {
-            background: #edf2f7;
+            color: var(--accent-green);
         }
         
         th.sortable::after {
@@ -196,22 +242,27 @@
         
         td {
             padding: 0.8rem;
-            border-bottom: 1px solid #e2e8f0;
+            border-bottom: 1px solid var(--border-color);
+            color: var(--text-primary);
+        }
+        
+        tbody tr {
+            transition: background 0.15s ease;
         }
         
         tbody tr:hover {
-            background: #f7fafc;
+            background: var(--hover-bg);
         }
         
         .loading {
             text-align: center;
             padding: 2rem;
-            color: #718096;
+            color: var(--text-secondary);
         }
         
         .spinner {
-            border: 4px solid #f3f3f3;
-            border-top: 4px solid #667eea;
+            border: 4px solid var(--bg-accent);
+            border-top: 4px solid var(--accent-blue);
             border-radius: 50%;
             width: 40px;
             height: 40px;
@@ -232,40 +283,109 @@
         }
         
         .stat-box {
-            background: #f7fafc;
+            background: var(--bg-accent);
             padding: 1rem;
-            border-radius: 5px;
+            border-radius: 8px;
             min-width: 120px;
+            border: 1px solid var(--border-color);
         }
         
         .stat-box .label {
             font-size: 0.85rem;
-            color: #718096;
+            color: var(--text-secondary);
         }
         
         .stat-box .value {
             font-size: 1.5rem;
             font-weight: 600;
-            color: #667eea;
+            background: linear-gradient(135deg, var(--accent-blue) 0%, var(--accent-green) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
         }
         
         .info-box {
-            background: #eff6ff;
-            border-left: 4px solid #667eea;
+            background: rgba(0, 212, 255, 0.1);
+            border-left: 4px solid var(--accent-blue);
             padding: 1rem;
             margin: 1rem 0;
-            border-radius: 4px;
+            border-radius: 8px;
         }
         
         .info-box h3 {
             margin-bottom: 0.5rem;
-            color: #667eea;
+            color: var(--accent-blue);
         }
         
         .info-box p {
             font-size: 0.9rem;
-            color: #4a5568;
+            color: var(--text-secondary);
             margin-bottom: 0.5rem;
+        }
+        
+        .recent-widget {
+            background: var(--bg-secondary);
+            border: 2px solid var(--accent-green);
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin: 1.5rem 0;
+            box-shadow: 0 0 25px rgba(0, 255, 136, 0.2);
+        }
+        
+        .recent-widget h3 {
+            margin-bottom: 1rem;
+            color: var(--accent-green);
+            font-size: 1.3rem;
+        }
+        
+        .recent-results-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 1rem;
+        }
+        
+        .recent-result-card {
+            background: var(--bg-accent);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 1rem;
+            transition: all 0.2s;
+        }
+        
+        .recent-result-card:hover {
+            border-color: var(--accent-green);
+            box-shadow: 0 0 15px rgba(0, 255, 136, 0.3);
+            transform: translateY(-2px);
+        }
+        
+        .recent-result-card .athlete-name {
+            font-weight: 600;
+            color: var(--accent-blue);
+            margin-bottom: 0.5rem;
+            font-size: 1.05rem;
+        }
+        
+        .recent-result-card .performance {
+            font-size: 1.3rem;
+            font-weight: 700;
+            color: var(--accent-green);
+            margin: 0.3rem 0;
+        }
+        
+        .recent-result-card .event {
+            color: var(--text-primary);
+            font-size: 0.95rem;
+        }
+        
+        .recent-result-card .date {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            margin-top: 0.5rem;
+        }
+        
+        .recent-result-card .venue {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
         }
         
         @media (max-width: 768px) {
@@ -287,22 +407,35 @@
             }
         }
         
+        .main-content {
+            flex: 1;
+        }
+        
         footer {
             text-align: center;
             padding: 2rem 1rem;
-            color: #718096;
+            color: var(--text-secondary);
             font-size: 0.9rem;
+            background: var(--bg-secondary);
+            border-top: 1px solid var(--border-color);
+            margin-top: 3rem;
         }
     </style>
 </head>
 <body>
     <header>
         <div class="container">
-            <h1>🏃 Swansea Harriers Senior Men Rankings</h1>
-            <p>Track & Road Rankings • Updated automatically twice weekly</p>
+            <div style="display: flex; align-items: center; gap: 1.5rem;">
+                <img src="{{ url_for('static', filename='images/logo.png') }}" alt="Swansea Harriers Logo" style="width: 80px; height: 80px; object-fit: contain;">
+                <div>
+                    <h1>🏃 Swansea Harriers Senior Men Rankings</h1>
+                    <p>Track & Road Rankings • Updated weekly on Tuesdays</p>
+                </div>
+            </div>
         </div>
     </header>
     
+    <div class="main-content">
     <div class="container">
         <div class="info-box">
             <h3>📊 Data Dictionary</h3>
@@ -310,6 +443,14 @@
             <p><strong>SB (Season Best):</strong> Best performance in the last 12 months (rolling window)</p>
             <p><strong>Recent:</strong> Used for current-form rankings (sorted by recent best)</p>
             <p><strong>Active:</strong> Athletes with at least one result in the last 5 years</p>
+        </div>
+        
+        <!-- Recent Results Widget -->
+        <div id="recent-results-widget" class="recent-widget" style="display: none;">
+            <h3>⚡ Latest Results (Last 7 Days)</h3>
+            <div id="recent-results-content" class="recent-results-grid">
+                <!-- Populated by JavaScript -->
+            </div>
         </div>
         
         <div class="controls">
@@ -350,6 +491,7 @@
         <div id="tab-container">
             <!-- Content loaded dynamically -->
         </div>
+    </div>
     </div>
     
     <footer>
@@ -406,6 +548,70 @@
         function getSelectedAgeGroups() {
             const chips = document.querySelectorAll('.age-chip.active');
             return Array.from(chips).map(c => c.dataset.age);
+        }
+        
+        function loadRecentResults() {
+            // Load all athletes and check for performances in last 7 days
+            fetch(`${API_BASE}/api/rankings?event=800`)
+                .then(res => res.json())
+                .then(data => {
+                    const sevenDaysAgo = new Date();
+                    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+                    
+                    const recentResults = [];
+                    
+                    // Collect all recent performances across all athletes
+                    if (data.athletes) {
+                        data.athletes.forEach(athlete => {
+                            // Check SB date
+                            if (athlete.sb_date) {
+                                const sbDate = new Date(athlete.sb_date);
+                                if (sbDate >= sevenDaysAgo) {
+                                    recentResults.push({
+                                        name: athlete.name,
+                                        performance: athlete.sb_value,
+                                        event: LABELS[data.event] || data.event,
+                                        date: athlete.sb_date,
+                                        venue: athlete.sb_venue || 'N/A'
+                                    });
+                                }
+                            }
+                            // Check recent best date
+                            if (athlete.recent_best_date) {
+                                const recentDate = new Date(athlete.recent_best_date);
+                                if (recentDate >= sevenDaysAgo) {
+                                    recentResults.push({
+                                        name: athlete.name,
+                                        performance: athlete.recent_best_value,
+                                        event: LABELS[data.event] || data.event,
+                                        date: athlete.recent_best_date,
+                                        venue: athlete.recent_best_venue || 'N/A'
+                                    });
+                                }
+                            }
+                        });
+                    }
+                    
+                    // Display results if any found
+                    const widget = document.getElementById('recent-results-widget');
+                    const content = document.getElementById('recent-results-content');
+                    
+                    if (recentResults.length > 0) {
+                        widget.style.display = 'block';
+                        content.innerHTML = recentResults.slice(0, 6).map(result => `
+                            <div class="recent-result-card">
+                                <div class="athlete-name">${result.name}</div>
+                                <div class="performance">${result.performance}</div>
+                                <div class="event">${result.event}</div>
+                                <div class="date">📅 ${result.date}</div>
+                                <div class="venue">📍 ${result.venue}</div>
+                            </div>
+                        `).join('');
+                    } else {
+                        widget.style.display = 'none';
+                    }
+                })
+                .catch(err => console.error('Error loading recent results:', err));
         }
         
         function loadRankings() {
@@ -579,7 +785,8 @@
             return null;
         }
         
-        // Load initial rankings
+        // Load initial data
+        loadRecentResults();
         loadRankings();
     </script>
 </body>

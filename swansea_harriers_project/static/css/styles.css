@@ -1,17 +1,175 @@
-/* static/css/styles.css */
-:root { color-scheme: light dark; }
-body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 24px; }
-.container { max-width: 1200px; margin: 0 auto; }
-.site-header h1 { margin: 0 0 16px; font-size: 24px; }
-.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; align-items: end; }
-select, button, input[type=checkbox] { font-size: 14px; padding: 6px 8px; }
-.tabs { display:flex; gap:8px; margin: 12px 0; }
-.tab { padding:6px 10px; border:1px solid #ddd; background:#f7f7f7; cursor:pointer; }
-.tab.active { background:#fff; font-weight:600; }
-.tabpane { display:none; }
-.tabpane.active { display:block; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border-bottom: 1px solid #e5e5e5; padding: 8px; text-align: left; font-size: 14px; }
-thead th { position: sticky; top: 0; background: var(--bg, #fff); }
-th.sortable { cursor: pointer; }
-.sub { margin-bottom: 28px; }
+/* static/css/styles.css - Dark Energetic Theme */
+:root { 
+  --bg-primary: #0a0e27;
+  --bg-secondary: #1a1f3a;
+  --bg-accent: #252b4a;
+  --accent-blue: #00d4ff;
+  --accent-green: #00ff88;
+  --accent-orange: #ff6b35;
+  --text-primary: #e8eaf6;
+  --text-secondary: #b0b8d4;
+  --border-color: #2d3456;
+  --hover-bg: #2a3050;
+}
+
+body { 
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; 
+  margin: 0;
+  padding: 24px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  min-height: 100vh;
+}
+
+.container { 
+  max-width: 1400px; 
+  margin: 0 auto; 
+}
+
+.site-header { 
+  display: flex; 
+  align-items: center; 
+  gap: 20px;
+  margin-bottom: 32px;
+  padding: 20px;
+  background: var(--bg-secondary);
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 4px 20px rgba(0, 212, 255, 0.1);
+}
+
+.site-header .logo {
+  width: 60px;
+  height: 60px;
+  object-fit: contain;
+}
+
+.site-header h1 { 
+  margin: 0; 
+  font-size: 28px; 
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--accent-blue) 0%, var(--accent-green) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.controls { 
+  display: grid; 
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); 
+  gap: 12px; 
+  margin-bottom: 24px; 
+  align-items: end; 
+}
+
+select, button, input[type=checkbox] { 
+  font-size: 14px; 
+  padding: 10px 14px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+select:hover, button:hover {
+  background: var(--hover-bg);
+  border-color: var(--accent-blue);
+}
+
+button {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+button:hover {
+  box-shadow: 0 0 15px rgba(0, 212, 255, 0.3);
+}
+
+.tabs { 
+  display: flex; 
+  gap: 8px; 
+  margin: 20px 0;
+  flex-wrap: wrap;
+}
+
+.tab { 
+  padding: 10px 18px; 
+  border: 1px solid var(--border-color); 
+  background: var(--bg-secondary); 
+  color: var(--text-secondary);
+  cursor: pointer;
+  border-radius: 6px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.tab:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.tab.active { 
+  background: linear-gradient(135deg, var(--accent-blue) 0%, var(--accent-green) 100%);
+  color: #0a0e27;
+  font-weight: 700;
+  border-color: var(--accent-blue);
+  box-shadow: 0 4px 15px rgba(0, 212, 255, 0.4);
+}
+
+.tabpane { 
+  display: none; 
+}
+
+.tabpane.active { 
+  display: block; 
+}
+
+table { 
+  border-collapse: collapse; 
+  width: 100%;
+  background: var(--bg-secondary);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+th, td { 
+  border-bottom: 1px solid var(--border-color); 
+  padding: 12px 16px; 
+  text-align: left; 
+  font-size: 14px; 
+}
+
+thead th { 
+  position: sticky; 
+  top: 0; 
+  background: var(--bg-accent);
+  color: var(--accent-blue);
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+}
+
+tbody tr {
+  transition: background 0.15s ease;
+}
+
+tbody tr:hover {
+  background: var(--hover-bg);
+}
+
+th.sortable { 
+  cursor: pointer;
+  user-select: none;
+}
+
+th.sortable:hover {
+  color: var(--accent-green);
+}
+
+.sub { 
+  margin-bottom: 32px; 
+}
