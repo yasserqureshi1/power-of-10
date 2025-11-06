@@ -13,18 +13,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from power_of_10.athletes import search_athletes, get_athlete
-from app.database import add_athlete, add_performance, create_tables
-
-# Optional helpers; ignore if absent
-try:
-    from app.database import mark_all_inactive
-except Exception:
-    mark_all_inactive = None
-try:
-    from app.database import add_event_summary
-except Exception:
-    def add_event_summary(row: dict):
-        raise RuntimeError("add_event_summary() missing. Update app/database.py as per instructions.")
+from app.database import (
+    add_athlete, 
+    add_performance, 
+    add_event_summary,
+    mark_all_inactive,
+    create_tables
+)
 
 # ============================== Config =======================================
 
@@ -498,45 +493,7 @@ def populate_database():
         is_active = 1 if has_recent_result(details, years=ACTIVE_YEARS) else 0
         last_dt = last_result_date(details)
 
-        # Seasonal bests (rolling 12 months, not calendar year)
-        sb_map = sb_for_rolling_window(details, SB_MONTHS)  # canon -> (time, date, venue)
-        sb_800           = (sb_map.get("800") or (None, None, None))[0]
-        sb_1500          = (sb_map.get("1500") or (None, None, None))[0]
-        sb_3000          = (sb_map.get("3000") or (None, None, None))[0]
-        sb_5000_track    = (sb_map.get("5000_track") or (None, None, None))[0]
-        sb_5k_road       = (sb_map.get("5k_road") or (None, None, None))[0]
-        sb_10000_track   = (sb_map.get("10000_track") or (None, None, None))[0]
-        sb_10k_road      = (sb_map.get("10k_road") or (None, None, None))[0]
-        sb_hm            = (sb_map.get("half_marathon") or (None, None, None))[0]
-        sb_mar           = (sb_map.get("marathon") or (None, None, None))[0]
-        sb_parkrun       = (sb_map.get("parkrun") or (None, None, None))[0]
-
-        # True PBs (split); derive legacy generic 5000/10000 as min(track/road)
-        true_pbs = build_true_pbs(details)
-        def legacy_pb(event_generic: str) -> str | None:
-            if event_generic == "5000":
-                secs = []
-                for k in ("5000_track", "5k_road"):
-                    tup = true_pbs.get(k)
-                    if tup and tup[0]:
-                        secs.append(perf_to_seconds(tup[0]))
-                secs = [s for s in secs if s is not None]
-                return seconds_to_display(min(secs)) if secs else None
-            if event_generic == "10000":
-                secs = []
-                for k in ("10000_track", "10k_road"):
-                    tup = true_pbs.get(k)
-                    if tup and tup[0]:
-                        secs.append(perf_to_seconds(tup[0]))
-                secs = [s for s in secs if s is not None]
-                return seconds_to_display(min(secs)) if secs else None
-            if event_generic in ("800", "1500", "3000", "half_marathon", "marathon"):
-                tup = true_pbs.get(event_generic)
-                return tup[0] if tup else None
-            return None
-
-        lead_coach = safe_get(details, "lead coach") or safe_get(details, "lead_coach")
-
+        # Simplified athlete data (no pb_*/sb_* columns - those go in event_summaries table)
         athlete_data = {
             "athlete_id": athlete_id,
             "name": name,
@@ -544,24 +501,7 @@ def populate_database():
             "gender": safe_get(details, "gender"),
             "club": safe_get(details, "club"),
             "nation": safe_get(details, "nation"),
-            # PB legacy (generic)
-            "pb_1500": legacy_pb("1500"),
-            "pb_5000": legacy_pb("5000"),
-            "pb_10000": legacy_pb("10000"),
-            "pb_half_marathon": legacy_pb("half_marathon"),
-            "pb_marathon": legacy_pb("marathon"),
-            # SB split (current year)
-            "sb_800": sb_800,
-            "sb_1500": sb_1500,
-            "sb_3000": sb_3000,
-            "sb_5000_track": sb_5000_track,
-            "sb_5k_road": sb_5k_road,
-            "sb_10000_track": sb_10000_track,
-            "sb_10k_road": sb_10k_road,
-            "sb_half_marathon": sb_hm,
-            "sb_marathon": sb_mar,
-            "sb_parkrun": sb_parkrun,
-            "best_performance": None,
+            "best_performance": None,  # Legacy field, can be populated if needed
             "last_updated": datetime.now().isoformat(),
             "last_seen": datetime.now().isoformat(),
             "active": is_active,
