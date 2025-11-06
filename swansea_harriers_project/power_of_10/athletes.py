@@ -119,21 +119,23 @@ def get_athlete(athlete_id):
     coach_dets = soup.find('div', {'id': 'cphBody_pnlAthletesCoached'})
     coaching = []
     if coach_dets is not None:
-        s = coach_dets.find('table', {'class': 'alternatingrowspanel'}).find_all('tr')
-        for i in s:
-            dets = i.find_all('td')
-            if dets[0].text != 'Name':
-                coaching.append({
-                    'name': dets[0].text,
-                    'club': dets[1].text,
-                    'age_group': dets[2].text,
-                    'sex': dets[3].text,
-                    'best_event': dets[4].text,
-                    'rank': dets[5].text,
-                    'age_group_rank': dets[6].text,
-                    'year': dets[7].text,
-                    'performance': dets[8].text
-                })
+        coach_table = coach_dets.find('table', {'class': 'alternatingrowspanel'})
+        if coach_table is not None:
+            s = coach_table.find_all('tr')
+            for i in s:
+                dets = i.find_all('td')
+                if dets and len(dets) >= 4 and dets[0].text != 'Name':
+                    coaching.append({
+                        'name': dets[0].text,
+                        'club': dets[1].text,
+                        'age_group': dets[2].text,
+                        'sex': dets[3].text,
+                        'best_event': dets[4].text if len(dets) > 4 else '',
+                        'rank': dets[5].text if len(dets) > 5 else '',
+                        'age_group_rank': dets[6].text if len(dets) > 6 else '',
+                        'year': dets[7].text if len(dets) > 7 else '',
+                        'performance': dets[8].text if len(dets) > 8 else ''
+                    })
 
     athlete_rank = soup.find('div', {'id': 'cphBody_pnlMain'}).find('td', {'width': 220, 'valign': 'top'}).find_all('table')
     rankings = []

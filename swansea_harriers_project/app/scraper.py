@@ -8,6 +8,10 @@ import logging
 import re
 from datetime import datetime, date, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 # Make "app.database" importable
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -203,7 +207,27 @@ _EVENT_PATTERNS = [
 def classify_event(event_name: str) -> str | None:
     if not event_name:
         return None
-    e = event_name.strip()
+    e = event_name.strip().lower()
+    
+    # Exclude field events (throws, jumps, walks, relays, hurdles, etc.)
+    excluded_keywords = [
+        'shot', 'discus', 'javelin', 'hammer', 'throw',
+        'jump', 'high jump', 'long jump', 'triple jump', 'pole vault',
+        'walk', 'race walk', 'racewalking',
+        'relay', '4x', '4 x',
+        'hurdles', 'steeplechase', 'steeple',
+        'heptathlon', 'decathlon', 'pentathlon',
+        'weight', 'indoor',
+        # Field event abbreviations
+        'sp', 'dt', 'jt', 'ht',  # shot put, discus, javelin, hammer
+        'hj', 'lj', 'tj', 'pv',  # high jump, long jump, triple jump, pole vault
+        'dec', 'hep', 'pent'     # decathlon, heptathlon, pentathlon
+    ]
+    
+    if any(keyword in e for keyword in excluded_keywords):
+        return None
+    
+    # Match running events only
     for pat, canon in _EVENT_PATTERNS:
         if pat.search(e):
             if canon == "5k_road" and not re.search(r"\b5k\b|\b5\s?km\b", e, re.I):
@@ -417,17 +441,25 @@ def get_athlete_safe(athlete_id: str, name: str):
 
 def populate_database():
     """Fetch data from Po10 and upsert into DB for Swansea Harriers Senior/Masters Men."""
+    print("\n📊 PHASE 1: Database Setup")
+    print("-" * 60)
     create_tables()
+    print("✓ Tables created/verified")
 
     if callable(mark_all_inactive):
         try:
             mark_all_inactive()
+            print("✓ Marked all athletes as inactive (will update active ones)")
         except Exception as e:
             log.warning(f"mark_all_inactive failed: {e}")
 
     # 1) Search across club aliases + prefilter
+    print("\n🔍 PHASE 2: Searching Power of 10")
+    print("-" * 60)
+    print("Searching for Swansea Harriers athletes...")
     athletes = batched_search_multi_clubs(CLUB_ALIASES, depth_limit=3)
     log.info(f"Fetched {len(athletes)} Swansea aliases athletes (pre-filter, deduped).")
+    print(f"✓ Found {len(athletes)} potential athletes")
 
     # ensure must-have names even if club search missed them
     athletes = ensure_by_names(athletes, ENSURE_NAMES)
@@ -446,8 +478,14 @@ def populate_database():
 
     total = len(candidates)
     log.info(f"Candidates to fetch (Senior/Masters Men hint): {total}")
+    print(f"✓ Filtered to {total} Senior/Masters Men candidates")
 
     # 2) Concurrent fetch
+    print("\n👤 PHASE 3: Fetching Athlete Profiles")
+    print("-" * 60)
+    print(f"Downloading {total} athlete profiles from Power of 10...")
+    print("(This will take 5-10 minutes)\n")
+    
     futures, results, failed_ids = [], [], []
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         for a in candidates:
@@ -470,6 +508,10 @@ def populate_database():
                 log.info(f"[fetch] {done}/{total} ({pct:0.1f}%) fetched; failures so far: {len(failed_ids)}")
 
     # 3) Write to DB (upserts, active flag, summaries)
+    print("\n💾 PHASE 4: Saving to Database")
+    print("-" * 60)
+    print(f"Processing {len(results)} athlete profiles...")
+    
     counts = {
         "candidates": total,
         "fetched_ok": len(results),
@@ -479,14 +521,29 @@ def populate_database():
         "inserted_event_summaries": 0,
     }
 
+    # Build set of force-included names for club filter bypass
+    force_names_lower = {(fn.lower(), sn.lower()) for fn, sn in ENSURE_NAMES}
+    
     current_year = date.today().year
     for idx, (athlete_id, name, details) in enumerate(results, start=1):
+        if idx % 50 == 0:
+            print(f"  Processed {idx}/{len(results)} athletes...")
         # Final club/gender/age filter
         if not is_senior_or_masters_male({"sex": safe_get(details, "gender")}, details):
             continue
+        
         club_now = (safe_get(details, "club") or "").lower()
-        # profile must contain 'swansea' somewhere to count
-        if "swansea" not in club_now:
+        # Check if this athlete is force-included by name
+        name_parts = name.lower().split()
+        is_force_included = False
+        if len(name_parts) >= 2:
+            for fn, sn in force_names_lower:
+                if fn in name_parts[0] and sn in name_parts[-1]:
+                    is_force_included = True
+                    break
+        
+        # profile must contain 'swansea' somewhere to count (unless force-included)
+        if not is_force_included and "swansea" not in club_now:
             continue
 
         # Active if any result in last ACTIVE_YEARS
@@ -559,6 +616,9 @@ def populate_database():
                      f"summaries={counts['inserted_event_summaries']}")
 
     # 4) Summary report
+    print("\n📋 PHASE 5: Generating Report")
+    print("-" * 60)
+    
     report = {
         "timestamp": datetime.now().isoformat(),
         **counts,
@@ -574,6 +634,20 @@ def populate_database():
         json.dump(report, f, indent=2)
 
     log.info("Run complete.")
+    
+    print("\n" + "=" * 60)
+    print("✅ SCRAPER COMPLETED SUCCESSFULLY!")
+    print("=" * 60)
+    print(f"\n📊 Summary:")
+    print(f"   • Athletes inserted: {counts['inserted_athletes']}")
+    print(f"   • Performances recorded: {counts['inserted_performances']}")
+    print(f"   • Event summaries created: {counts['inserted_event_summaries']}")
+    print(f"   • Failed fetches: {counts['failed_fetch_details']}")
+    print(f"\n📁 Files created:")
+    print(f"   • Database: data/swansea_harriers.db")
+    print(f"   • Log: {LOG_PATH}")
+    print(f"   • Report: {report_path}")
+    print("\n🚀 Ready to run: python run.py")
     for k, v in counts.items():
         log.info(f"{k}: {v}")
     log.info(f"Wrote report to {os.path.abspath(report_path)}")
@@ -582,4 +656,13 @@ def populate_database():
 # ============================ CLI entrypoint =================================
 
 if __name__ == "__main__":
-    populate_database()
+    print("=" * 60)
+    print("SCRAPER STARTING...")
+    print("=" * 60)
+    try:
+        populate_database()
+    except Exception as e:
+        print(f"\n❌ FATAL ERROR: {e}")
+        import traceback
+        traceback.print_exc()
+        raise

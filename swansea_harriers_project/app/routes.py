@@ -39,7 +39,7 @@ LABELS = {
     "parkrun": "parkrun",
 }
 
-DEFAULT_AGE_GROUPS = ["SEN","V35","V40","V45","V50","V55","V60"]
+DEFAULT_AGE_GROUPS = ["U20","U23","SEN","V35","V40","V45","V50","V55","V60"]
 
 _NON_TIME_CHARS = re.compile(r"[^0-9:\.]")
 
@@ -90,7 +90,7 @@ def api_rankings():
     Query params:
       - event: canonical event name (default: 5k_road)
       - only_active: true/false (default: true)
-      - age_groups: comma-separated list (default: SEN,V35,V40,V45,V50,V55,V60)
+      - age_groups: comma-separated list (default: U20,U23,SEN,V35,V40,V45,V50,V55,V60)
       - limit: optional int
     
     Returns rows sorted by recent_best_value ascending, then recent_best_date desc.
