@@ -1,0 +1,57 @@
+# render.yaml - Render deployment configuration
+services:
+  # Web service
+  - type: web
+    name: swansea-harriers-rankings
+    runtime: docker
+    plan: free
+    region: frankfurt  # or your preferred region
+    branch: Initial-architechture  # or master
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: swansea-harriers-db
+          property: connectionString
+      - key: ACCESS_TOKEN
+        generateValue: true
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true
+        sync: false
+      - key: SCRAPE_CLUBS
+        value: Swansea Harriers
+      - key: RECENT_MONTHS
+        value: 12
+      - key: ACTIVE_YEARS
+        value: 5
+      - key: PYTHON_VERSION
+        value: 3.11.0
+
+# Database
+databases:
+  - name: swansea-harriers-db
+    databaseName: swansea_harriers
+    plan: free
+    region: frankfurt  # same as web service
+
+# Cron jobs
+jobs:
+  - type: cron
+    name: scraper-refresh
+    runtime: docker
+    schedule: "0 2 * * 1,4"  # Run at 2 AM on Mondays and Thursdays
+    branch: Initial-architechture  # or master
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python -m app.scraper
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: swansea-harriers-db
+          property: connectionString
+      - key: SCRAPE_CLUBS
+        value: Swansea Harriers
+      - key: RECENT_MONTHS
+        value: 12
+      - key: ACTIVE_YEARS
+        value: 5

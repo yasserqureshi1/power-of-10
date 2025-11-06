@@ -40,9 +40,10 @@ REPORT_NAME   = "scrape_report.json"
 
 MAX_TO_PROCESS = None
 
-# recency windows
-ACTIVE_YEARS   = 5         # active flag if any result in last 5 years
-RECENT_MONTHS  = 24        # event_summaries "recent best" window (24 months)
+# recency windows (configurable via env vars)
+ACTIVE_YEARS   = int(os.getenv("ACTIVE_YEARS", "5"))      # active flag if any result in last N years
+RECENT_MONTHS  = int(os.getenv("RECENT_MONTHS", "12"))    # event_summaries "recent best" window
+SB_MONTHS      = 12        # Season Best: rolling 12-month window (not calendar year)
 
 # --- NEW: search breadth & force-includes ------------------------------------
 # Po10 search is fuzzy per page; we query a few club aliases to avoid misses.
@@ -250,15 +251,21 @@ def build_true_pbs(details: dict) -> dict:
         pb_map[canon] = (seconds_to_display(sec), year)
     return pb_map
 
-def sb_for_year(details: dict, year: int) -> dict:
+def sb_for_rolling_window(details: dict, months: int = SB_MONTHS) -> dict:
+    """
+    Season Best (SB) = best performance in the last N months (rolling window, not calendar year).
+    Default is 12 months.
+    """
     best = {}
     best_sec = {}
+    cutoff = date_cutoff_months(months)
+    
     for p in details.get("performances") or []:
         canon = classify_event(safe_get(p, "event"))
         if not canon:
             continue
         d = parse_po10_date(safe_get(p, "date"))
-        if not d or d.year != year:
+        if not d or d < cutoff:
             continue
         sec = perf_to_seconds(safe_get(p, "value"))
         if sec is None:
@@ -285,8 +292,8 @@ def build_event_summary(details: dict, recent_months: int = RECENT_MONTHS) -> li
             current = recent_best_by_event.get(canon)
             if (current is None) or (sec < current[0]):
                 recent_best_by_event[canon] = (sec, seconds_to_display(sec), d.isoformat(), venue)
-    current_year = date.today().year
-    sb_map = sb_for_year(details, current_year)
+    # SB = rolling 12-month window (not calendar year)
+    sb_map = sb_for_rolling_window(details, SB_MONTHS)
 
     rows = []
     for canon in CANON_EVENTS_ORDER:
@@ -491,8 +498,8 @@ def populate_database():
         is_active = 1 if has_recent_result(details, years=ACTIVE_YEARS) else 0
         last_dt = last_result_date(details)
 
-        # Seasonal bests (current year) — split + parkrun
-        sb_map = sb_for_year(details, current_year)  # canon -> (time, date, venue)
+        # Seasonal bests (rolling 12 months, not calendar year)
+        sb_map = sb_for_rolling_window(details, SB_MONTHS)  # canon -> (time, date, venue)
         sb_800           = (sb_map.get("800") or (None, None, None))[0]
         sb_1500          = (sb_map.get("1500") or (None, None, None))[0]
         sb_3000          = (sb_map.get("3000") or (None, None, None))[0]

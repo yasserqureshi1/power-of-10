@@ -1,6 +1,11 @@
 # app/__init__.py
 import os
 from flask import Flask
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
+
 from .routes import bp as web_bp
 
 def create_app():

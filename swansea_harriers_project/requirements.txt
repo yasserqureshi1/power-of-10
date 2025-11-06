@@ -1,0 +1,24 @@
+# Web framework
+Flask==3.0.0
+Werkzeug==3.0.1
+
+# Database
+psycopg2-binary==2.9.9
+# Note: psycopg2-binary is used for easier deployment; use psycopg2 if building from source
+
+# Environment configuration
+python-dotenv==1.0.0
+
+# Power of 10 scraping dependencies  
+beautifulsoup4==4.12.2
+requests==2.31.0
+soupsieve==2.5
+
+# Production server
+gunicorn==21.2.0
+
+# Utilities
+python-dateutil==2.8.2
+
+# Testing
+pytest==7.4.3

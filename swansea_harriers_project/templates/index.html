@@ -1,177 +1,586 @@
-{% extends "base.html" %}
-{% block title %}Rankings{% endblock %}
-{% block content %}
-<section class="controls">
-  <div>
-    <label>Event:
-      <select id="event">
-        {% for ev in events %}
-          <option value="{{ev}}">{{ labels[ev] }}</option>
-        {% endfor %}
-      </select>
-    </label>
-  </div>
-  <div>
-    <label>Only active
-      <input type="checkbox" id="only_active" checked />
-    </label>
-  </div>
-  <div style="align-self:center">
-    <button id="go">Load</button>
-    <button id="refresh">Refresh DB (local)</button>
-  </div>
-</section>
-
-<nav class="tabs">
-  <button class="tab active" data-tab="all">All active (umbrella)</button>
-  <button class="tab" data-tab="byage">By age group</button>
-</nav>
-
-<section id="tab-all" class="tabpane active">
-  <h2 id="title-all"></h2>
-  <table id="tbl-all">
-    <thead>
-      <tr>
-        <th>#</th>
-        <th>Name</th><th>Age</th><th>Club</th>
-        <th data-sort="pb_seconds" class="sortable">PB</th>
-        <th>PB Year</th>
-        <th data-sort="sb_seconds" class="sortable">Season Best</th>
-        <th>SB Date</th><th>SB Venue</th>
-      </tr>
-    </thead>
-    <tbody></tbody>
-  </table>
-</section>
-
-<section id="tab-byage" class="tabpane">
-  <h2 id="title-byage"></h2>
-  <div id="byage-container"></div>
-</section>
-
-<script>
-const LABELS = {{ labels|tojson }};
-const ORDER = ["SEN","V35","V40","V45","V50"];
-
-function qs(id){ return document.getElementById(id); }
-function getEventLabel(ev){ return LABELS[ev] || ev; }
-
-function makeRow(r, i=null) {
-  const tr = document.createElement('tr');
-  const idx = (i !== null) ? `<td>${i+1}</td>` : '<td></td>';
-  tr.innerHTML = `${idx}
-    <td>${r.name}</td><td>${r.age_group||''}</td><td>${r.club||''}</td>
-    <td data-sec="${r.pb_seconds ?? ''}">${r.pb_value || ''}</td>
-    <td>${r.pb_year || ''}</td>
-    <td data-sec="${r.sb_seconds ?? ''}">${r.sb_value || ''}</td>
-    <td>${r.sb_date || ''}</td><td>${r.sb_venue || ''}</td>`;
-  return tr;
-}
-
-function sortBySeconds(rows, key, asc=true){
-  return rows.slice().sort((a,b)=>{
-    const av = a[key]; const bv = b[key];
-    if (av == null && bv == null) return 0;
-    if (av == null) return 1; // nulls last
-    if (bv == null) return -1;
-    return asc ? (av - bv) : (bv - av);
-  });
-}
-
-function renderAll(ev, rows){
-  qs('title-all').textContent = `${getEventLabel(ev)} — All active`;
-  const tbody = qs('tbl-all').tBodies[0]; tbody.innerHTML = '';
-  rows.forEach((r, i)=> tbody.appendChild(makeRow(r, i)));
-
-  // click-to-sort on PB/SB columns
-  document.querySelectorAll('#tbl-all th.sortable').forEach(th=>{
-    th.onclick = ()=>{
-      const key = th.dataset.sort;
-      const currentAsc = th.dataset.asc !== 'false';
-      const sorted = sortBySeconds(rows, key, currentAsc);
-      tbody.innerHTML = '';
-      sorted.forEach((r, i)=> tbody.appendChild(makeRow(r, i)));
-      th.dataset.asc = (!currentAsc).toString();
-    };
-  });
-}
-
-function renderByAge(ev, groups){
-  qs('title-byage').textContent = `${getEventLabel(ev)} — By age group`;
-  const wrap = qs('byage-container'); wrap.innerHTML = '';
-
-  ORDER.forEach(age=>{
-    const rows = groups[age] || [];
-    if (!rows.length) return;
-    const sec = document.createElement('section');
-    sec.innerHTML = `<h3>${age}</h3>
-      <table class="sub">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Name</th><th>Age</th><th>Club</th>
-            <th data-sort="pb_seconds" class="sortable">PB</th>
-            <th>PB Year</th>
-            <th data-sort="sb_seconds" class="sortable">Season Best</th>
-            <th>SB Date</th><th>SB Venue</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>`;
-    const tb = sec.querySelector('tbody');
-    rows.forEach((r,i)=> tb.appendChild(makeRow(r, i)));
-    wrap.appendChild(sec);
-
-    // enable sorting within each age table
-    sec.querySelectorAll('th.sortable').forEach(th=>{
-      th.onclick = ()=>{
-        const key = th.dataset.sort;
-        const currentAsc = th.dataset.asc !== 'false';
-        const sorted = sortBySeconds(rows, key, currentAsc);
-        tb.innerHTML = '';
-        sorted.forEach((r, i)=> tb.appendChild(makeRow(r, i)));
-        th.dataset.asc = (!currentAsc).toString();
-      };
-    });
-  });
-}
-
-async function load() {
-  const ev = qs('event').value;
-  const onlyActive = qs('only_active').checked;
-  const url = `/api/table/event?event=${encodeURIComponent(ev)}&only_active=${onlyActive}`;
-  const resp = await fetch(url);
-  const payload = await resp.json();
-  renderAll(payload.event, payload.rows);
-  renderByAge(payload.event, payload.groups);
-}
-
-// tabs
-document.querySelectorAll('.tab').forEach(btn=>{
-  btn.onclick = ()=>{
-    document.querySelectorAll('.tab').forEach(b=> b.classList.remove('active'));
-    document.querySelectorAll('.tabpane').forEach(p=> p.classList.remove('active'));
-    btn.classList.add('active');
-    qs('tab-' + btn.dataset.tab).classList.add('active');
-  };
-});
-
-qs('go').addEventListener('click', load);
-
-qs('refresh').addEventListener('click', async () => {
-  // local-only refresh (runs scraper in background)
-  qs('refresh').disabled = true;
-  try {
-    await fetch('/refresh', { method: 'POST' });
-    alert('Refresh started (running in background). Check logs.');
-  } catch (e) {
-    alert('Failed to start refresh.');
-  } finally {
-    qs('refresh').disabled = false;
-  }
-});
-
-// auto-load once on first visit
-load();
-</script>
-{% endblock %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Swansea Harriers Senior Men Rankings</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: #f5f5f5;
+            color: #333;
+            line-height: 1.6;
+        }
+        
+        header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 2rem 1rem;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        header h1 {
+            font-size: 2rem;
+            margin-bottom: 0.5rem;
+        }
+        
+        header p {
+            opacity: 0.9;
+            font-size: 0.95rem;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 0 1rem;
+        }
+        
+        .controls {
+            background: white;
+            padding: 1.5rem;
+            margin: 1.5rem auto;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1rem;
+            align-items: center;
+        }
+        
+        .controls label {
+            font-weight: 500;
+            margin-right: 0.5rem;
+        }
+        
+        .controls select, .controls input[type="checkbox"] {
+            font-size: 1rem;
+        }
+        
+        .controls button {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 0.6rem 1.2rem;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 0.95rem;
+            transition: background 0.2s;
+        }
+        
+        .controls button:hover {
+            background: #5568d3;
+        }
+        
+        .controls button.secondary {
+            background: #48bb78;
+        }
+        
+        .controls button.secondary:hover {
+            background: #38a169;
+        }
+        
+        .age-filters {
+            display: flex;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+        
+        .age-chip {
+            padding: 0.4rem 0.8rem;
+            background: #e2e8f0;
+            border: 2px solid transparent;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: all 0.2s;
+        }
+        
+        .age-chip.active {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+        }
+        
+        .age-chip:hover {
+            border-color: #667eea;
+        }
+        
+        .tabs {
+            display: flex;
+            gap: 0.5rem;
+            margin: 1rem auto;
+            overflow-x: auto;
+            padding-bottom: 0.5rem;
+        }
+        
+        .tabs button {
+            padding: 0.7rem 1.2rem;
+            background: white;
+            border: none;
+            border-bottom: 3px solid transparent;
+            cursor: pointer;
+            font-size: 0.95rem;
+            white-space: nowrap;
+            transition: all 0.2s;
+        }
+        
+        .tabs button:hover {
+            background: #f7fafc;
+        }
+        
+        .tabs button.active {
+            border-bottom-color: #667eea;
+            color: #667eea;
+            font-weight: 600;
+        }
+        
+        .tab-content {
+            display: none;
+            background: white;
+            padding: 1.5rem;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            margin-bottom: 2rem;
+        }
+        
+        .tab-content.active {
+            display: block;
+        }
+        
+        .tab-content h2 {
+            margin-bottom: 1rem;
+            color: #667eea;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+        
+        thead {
+            background: #f7fafc;
+            position: sticky;
+            top: 0;
+        }
+        
+        th {
+            padding: 0.8rem;
+            text-align: left;
+            font-weight: 600;
+            border-bottom: 2px solid #e2e8f0;
+            cursor: pointer;
+            user-select: none;
+        }
+        
+        th.sortable:hover {
+            background: #edf2f7;
+        }
+        
+        th.sortable::after {
+            content: ' ⇅';
+            opacity: 0.3;
+        }
+        
+        th.sorted-asc::after {
+            content: ' ↑';
+            opacity: 1;
+        }
+        
+        th.sorted-desc::after {
+            content: ' ↓';
+            opacity: 1;
+        }
+        
+        td {
+            padding: 0.8rem;
+            border-bottom: 1px solid #e2e8f0;
+        }
+        
+        tbody tr:hover {
+            background: #f7fafc;
+        }
+        
+        .loading {
+            text-align: center;
+            padding: 2rem;
+            color: #718096;
+        }
+        
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .stats {
+            display: flex;
+            gap: 1rem;
+            margin-bottom: 1rem;
+            flex-wrap: wrap;
+        }
+        
+        .stat-box {
+            background: #f7fafc;
+            padding: 1rem;
+            border-radius: 5px;
+            min-width: 120px;
+        }
+        
+        .stat-box .label {
+            font-size: 0.85rem;
+            color: #718096;
+        }
+        
+        .stat-box .value {
+            font-size: 1.5rem;
+            font-weight: 600;
+            color: #667eea;
+        }
+        
+        .info-box {
+            background: #eff6ff;
+            border-left: 4px solid #667eea;
+            padding: 1rem;
+            margin: 1rem 0;
+            border-radius: 4px;
+        }
+        
+        .info-box h3 {
+            margin-bottom: 0.5rem;
+            color: #667eea;
+        }
+        
+        .info-box p {
+            font-size: 0.9rem;
+            color: #4a5568;
+            margin-bottom: 0.5rem;
+        }
+        
+        @media (max-width: 768px) {
+            header h1 {
+                font-size: 1.5rem;
+            }
+            
+            .controls {
+                flex-direction: column;
+                align-items: stretch;
+            }
+            
+            table {
+                font-size: 0.8rem;
+            }
+            
+            th, td {
+                padding: 0.5rem 0.3rem;
+            }
+        }
+        
+        footer {
+            text-align: center;
+            padding: 2rem 1rem;
+            color: #718096;
+            font-size: 0.9rem;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="container">
+            <h1>🏃 Swansea Harriers Senior Men Rankings</h1>
+            <p>Track & Road Rankings • Updated automatically twice weekly</p>
+        </div>
+    </header>
+    
+    <div class="container">
+        <div class="info-box">
+            <h3>📊 Data Dictionary</h3>
+            <p><strong>PB (Personal Best):</strong> All-time best performance for that event</p>
+            <p><strong>SB (Season Best):</strong> Best performance in the last 12 months (rolling window)</p>
+            <p><strong>Recent:</strong> Used for current-form rankings (sorted by recent best)</p>
+            <p><strong>Active:</strong> Athletes with at least one result in the last 5 years</p>
+        </div>
+        
+        <div class="controls">
+            <div style="flex: 1; min-width: 200px;">
+                <label for="only-active">
+                    <input type="checkbox" id="only-active" checked> Only Active
+                </label>
+            </div>
+            
+            <div style="flex: 1; min-width: 200px;">
+                <label>Age Groups:</label>
+                <div class="age-filters" id="age-filters">
+                    <span class="age-chip active" data-age="SEN">SEN</span>
+                    <span class="age-chip active" data-age="V35">V35</span>
+                    <span class="age-chip active" data-age="V40">V40</span>
+                    <span class="age-chip active" data-age="V45">V45</span>
+                    <span class="age-chip active" data-age="V50">V50</span>
+                    <span class="age-chip active" data-age="V55">V55</span>
+                    <span class="age-chip active" data-age="V60">V60</span>
+                </div>
+            </div>
+            
+            <button id="download-csv" class="secondary">📥 Download CSV</button>
+        </div>
+        
+        <div class="tabs" id="event-tabs">
+            <button class="active" data-event="800">800m</button>
+            <button data-event="1500">1500m</button>
+            <button data-event="3000">3000m</button>
+            <button data-event="5000_track">5000m (Track)</button>
+            <button data-event="5k_road">5K Road</button>
+            <button data-event="10000_track">10000m (Track)</button>
+            <button data-event="10k_road">10K Road</button>
+            <button data-event="half_marathon">Half Marathon</button>
+            <button data-event="marathon">Marathon</button>
+        </div>
+        
+        <div id="tab-container">
+            <!-- Content loaded dynamically -->
+        </div>
+    </div>
+    
+    <footer>
+        <p>Data sourced from Power of 10 • Swansea Harriers AC</p>
+    </footer>
+    
+    <script>
+        const API_BASE = '';  // Same origin
+        let currentEvent = '800';
+        let currentData = null;
+        
+        const LABELS = {
+            '800': '800m',
+            '1500': '1500m',
+            '3000': '3000m',
+            '5000_track': '5000m (Track)',
+            '5k_road': '5K Road',
+            '10000_track': '10000m (Track)',
+            '10k_road': '10K Road',
+            'half_marathon': 'Half Marathon',
+            'marathon': 'Marathon',
+            'parkrun': 'parkrun'
+        };
+        
+        // Event tab switching
+        document.querySelectorAll('#event-tabs button').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('#event-tabs button').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentEvent = btn.dataset.event;
+                loadRankings();
+            });
+        });
+        
+        // Age filter chips
+        document.querySelectorAll('.age-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                chip.classList.toggle('active');
+                loadRankings();
+            });
+        });
+        
+        // Active checkbox
+        document.getElementById('only-active').addEventListener('change', loadRankings);
+        
+        // CSV Download
+        document.getElementById('download-csv').addEventListener('click', () => {
+            const onlyActive = document.getElementById('only-active').checked;
+            const ageGroups = getSelectedAgeGroups();
+            const url = `${API_BASE}/api/export/rankings?event=${currentEvent}&only_active=${onlyActive}&age_groups=${ageGroups.join(',')}`;
+            window.location.href = url;
+        });
+        
+        function getSelectedAgeGroups() {
+            const chips = document.querySelectorAll('.age-chip.active');
+            return Array.from(chips).map(c => c.dataset.age);
+        }
+        
+        function loadRankings() {
+            const container = document.getElementById('tab-container');
+            container.innerHTML = '<div class="tab-content active"><div class="loading"><div class="spinner"></div><p>Loading rankings...</p></div></div>';
+            
+            const onlyActive = document.getElementById('only-active').checked;
+            const ageGroups = getSelectedAgeGroups();
+            
+            const url = `${API_BASE}/api/rankings?event=${currentEvent}&only_active=${onlyActive}&age_groups=${ageGroups.join(',')}`;
+            
+            fetch(url)
+                .then(res => res.json())
+                .then(data => {
+                    currentData = data;
+                    renderRankings(data);
+                })
+                .catch(err => {
+                    container.innerHTML = `<div class="tab-content active"><p style="color: red;">Error loading rankings: ${err.message}</p></div>`;
+                });
+        }
+        
+        function renderRankings(data) {
+            const container = document.getElementById('tab-container');
+            const label = LABELS[data.event] || data.event;
+            
+            let html = `
+                <div class="tab-content active">
+                    <h2>${label} Rankings</h2>
+                    
+                    <div class="stats">
+                        <div class="stat-box">
+                            <div class="label">Total Athletes</div>
+                            <div class="value">${data.count}</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="label">Event</div>
+                            <div class="value">${label}</div>
+                        </div>
+                    </div>
+                    
+                    <div style="overflow-x: auto;">
+                        <table id="rankings-table">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th class="sortable" data-col="name">Name</th>
+                                    <th class="sortable" data-col="age_group">Age</th>
+                                    <th>Club</th>
+                                    <th class="sortable" data-col="pb_value">PB</th>
+                                    <th>Year</th>
+                                    <th class="sortable" data-col="sb_value">SB (12m)</th>
+                                    <th>SB Date</th>
+                                    <th>SB Venue</th>
+                                    <th class="sortable" data-col="recent_best_value">Recent</th>
+                                    <th>Recent Date</th>
+                                    <th>Recent Venue</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+            `;
+            
+            if (data.rankings.length === 0) {
+                html += '<tr><td colspan="12" style="text-align: center; padding: 2rem; color: #718096;">No results found for selected filters</td></tr>';
+            } else {
+                data.rankings.forEach((row, idx) => {
+                    html += `
+                        <tr>
+                            <td>${idx + 1}</td>
+                            <td><strong>${row.name || ''}</strong></td>
+                            <td>${row.age_group || ''}</td>
+                            <td>${row.club || ''}</td>
+                            <td>${row.pb_value || '-'}</td>
+                            <td>${row.pb_year || ''}</td>
+                            <td>${row.sb_value || '-'}</td>
+                            <td>${row.sb_date || ''}</td>
+                            <td>${row.sb_venue || ''}</td>
+                            <td>${row.recent_best_value || '-'}</td>
+                            <td>${row.recent_best_date || ''}</td>
+                            <td>${row.recent_best_venue || ''}</td>
+                        </tr>
+                    `;
+                });
+            }
+            
+            html += `
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+            
+            container.innerHTML = html;
+            
+            // Add sorting functionality
+            document.querySelectorAll('#rankings-table th.sortable').forEach(th => {
+                th.addEventListener('click', () => sortTable(th, data));
+            });
+        }
+        
+        function sortTable(th, data) {
+            const col = th.dataset.col;
+            const tbody = document.querySelector('#rankings-table tbody');
+            const currentSort = th.dataset.sort || 'asc';
+            const newSort = currentSort === 'asc' ? 'desc' : 'asc';
+            
+            // Remove sorting from all headers
+            document.querySelectorAll('#rankings-table th.sortable').forEach(h => {
+                h.classList.remove('sorted-asc', 'sorted-desc');
+                delete h.dataset.sort;
+            });
+            
+            // Set new sort
+            th.dataset.sort = newSort;
+            th.classList.add(newSort === 'asc' ? 'sorted-asc' : 'sorted-desc');
+            
+            // Sort data
+            const sorted = [...data.rankings].sort((a, b) => {
+                let valA = a[col];
+                let valB = b[col];
+                
+                // Handle time values
+                if (col.includes('value')) {
+                    valA = timeToSeconds(valA);
+                    valB = timeToSeconds(valB);
+                }
+                
+                if (valA == null && valB == null) return 0;
+                if (valA == null) return 1;
+                if (valB == null) return -1;
+                
+                if (newSort === 'asc') {
+                    return valA > valB ? 1 : -1;
+                } else {
+                    return valA < valB ? 1 : -1;
+                }
+            });
+            
+            // Re-render tbody
+            tbody.innerHTML = '';
+            sorted.forEach((row, idx) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${idx + 1}</td>
+                    <td><strong>${row.name || ''}</strong></td>
+                    <td>${row.age_group || ''}</td>
+                    <td>${row.club || ''}</td>
+                    <td>${row.pb_value || '-'}</td>
+                    <td>${row.pb_year || ''}</td>
+                    <td>${row.sb_value || '-'}</td>
+                    <td>${row.sb_date || ''}</td>
+                    <td>${row.sb_venue || ''}</td>
+                    <td>${row.recent_best_value || '-'}</td>
+                    <td>${row.recent_best_date || ''}</td>
+                    <td>${row.recent_best_venue || ''}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+        
+        function timeToSeconds(timeStr) {
+            if (!timeStr || timeStr === '-') return null;
+            const parts = timeStr.split(':');
+            try {
+                if (parts.length === 1) return parseFloat(parts[0]);
+                if (parts.length === 2) return parseInt(parts[0]) * 60 + parseFloat(parts[1]);
+                if (parts.length === 3) return parseInt(parts[0]) * 3600 + parseInt(parts[1]) * 60 + parseFloat(parts[2]);
+            } catch (e) {
+                return null;
+            }
+            return null;
+        }
+        
+        // Load initial rankings
+        loadRankings();
+    </script>
+</body>
+</html>
