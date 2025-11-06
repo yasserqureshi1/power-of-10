@@ -74,10 +74,78 @@ def healthz():
 
 
 @bp.get("/")
+def landing():
+    """Landing page with access token input and preview."""
+    return render_template("landing.html")
+
+
+@bp.get("/request-access")
+def request_access_page():
+    """Request access form page."""
+    return render_template("request_access.html")
+
+
+@bp.post("/api/request-access")
+def api_request_access():
+    """Submit an access request."""
+    import secrets
+    from datetime import datetime
+    
+    data = request.get_json()
+    first_name = data.get("first_name", "").strip()
+    last_name = data.get("last_name", "").strip()
+    email = data.get("email", "").strip().lower()
+    reason = data.get("reason", "").strip()
+    
+    if not first_name or not last_name or not email:
+        return jsonify({"error": "First name, last name, and email are required"}), 400
+    
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Check if email already has an active token
+    cur.execute("SELECT id FROM user_tokens WHERE email = ? AND status = 'active'", (email,))
+    if cur.fetchone():
+        conn.close()
+        return jsonify({"error": "This email already has an active access token"}), 400
+    
+    # Check if there's already a pending request
+    cur.execute("SELECT id FROM access_requests WHERE email = ? AND status = 'pending'", (email,))
+    if cur.fetchone():
+        conn.close()
+        return jsonify({"error": "You already have a pending access request"}), 400
+    
+    # Insert the request
+    try:
+        cur.execute("""
+            INSERT INTO access_requests (first_name, last_name, email, reason, status, created_at)
+            VALUES (?, ?, ?, ?, 'pending', ?)
+        """, (first_name, last_name, email, reason, datetime.now().isoformat()))
+        conn.commit()
+        conn.close()
+        
+        return jsonify({
+            "message": "Access request submitted successfully! You'll be notified when approved."
+        }), 200
+    except Exception as e:
+        conn.close()
+        return jsonify({"error": f"Failed to submit request: {str(e)}"}), 500
+
+
+@bp.get("/rankings")
 @require_access_token
 def index():
     """Main UI page showing all events with tabs/filters."""
-    return render_template("index.html", events=CANON_EVENTS, labels=LABELS)
+    # Check if user is admin
+    token = (
+        request.args.get("token") or
+        request.args.get("key") or
+        request.headers.get("Authorization", "").replace("Bearer ", "").strip() or
+        request.cookies.get("access_token")
+    )
+    is_admin = (token == os.getenv("ADMIN_TOKEN")) if os.getenv("ADMIN_TOKEN") else False
+    
+    return render_template("index.html", events=CANON_EVENTS, labels=LABELS, is_admin=is_admin)
 
 
 # ================================ API ENDPOINTS ==============================
@@ -235,6 +303,313 @@ def admin_refresh():
         "status": "started",
         "message": "Scraper refresh initiated in background. Check logs for progress."
     })
+
+
+@bp.get("/api/admin/requests")
+@require_admin_token
+def api_admin_get_requests():
+    """Get all pending access requests."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    cur.execute("""
+        SELECT id, first_name, last_name, email, reason, created_at, status
+        FROM access_requests
+        WHERE status = 'pending'
+        ORDER BY created_at DESC
+    """)
+    
+    requests = []
+    for row in cur.fetchall():
+        requests.append({
+            "id": row[0],
+            "first_name": row[1],
+            "last_name": row[2],
+            "email": row[3],
+            "reason": row[4],
+            "created_at": row[5],
+            "status": row[6]
+        })
+    
+    conn.close()
+    return jsonify({"requests": requests, "count": len(requests)})
+
+
+@bp.post("/api/admin/approve/<int:request_id>")
+@require_admin_token
+def api_admin_approve_request(request_id):
+    """Approve an access request and generate a token."""
+    import secrets
+    from datetime import datetime
+    
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Get the request
+    cur.execute("""
+        SELECT first_name, last_name, email 
+        FROM access_requests 
+        WHERE id = ? AND status = 'pending'
+    """, (request_id,))
+    
+    req = cur.fetchone()
+    if not req:
+        conn.close()
+        return jsonify({"error": "Request not found or already processed"}), 404
+    
+    first_name, last_name, email = req
+    
+    # Generate 6-character token
+    token = secrets.token_urlsafe(6)[:6].upper()
+    
+    # Ensure uniqueness
+    while True:
+        cur.execute("SELECT id FROM user_tokens WHERE token = ?", (token,))
+        if not cur.fetchone():
+            break
+        token = secrets.token_urlsafe(6)[:6].upper()
+    
+    try:
+        # Create user token
+        cur.execute("""
+            INSERT INTO user_tokens (email, token, first_name, last_name, status, created_at)
+            VALUES (?, ?, ?, ?, 'active', ?)
+        """, (email, token, first_name, last_name, datetime.now().isoformat()))
+        
+        # Update request status
+        cur.execute("""
+            UPDATE access_requests 
+            SET status = 'approved', reviewed_at = ?, reviewed_by = 'admin'
+            WHERE id = ?
+        """, (datetime.now().isoformat(), request_id))
+        
+        conn.commit()
+        conn.close()
+        
+        return jsonify({
+            "message": "Request approved",
+            "token": token,
+            "email": email,
+            "name": f"{first_name} {last_name}"
+        }), 200
+    except Exception as e:
+        conn.close()
+        return jsonify({"error": f"Failed to approve request: {str(e)}"}), 500
+
+
+@bp.post("/api/admin/reject/<int:request_id>")
+@require_admin_token
+def api_admin_reject_request(request_id):
+    """Reject an access request."""
+    from datetime import datetime
+    
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    cur.execute("""
+        UPDATE access_requests 
+        SET status = 'rejected', reviewed_at = ?, reviewed_by = 'admin'
+        WHERE id = ? AND status = 'pending'
+    """, (datetime.now().isoformat(), request_id))
+    
+    if cur.rowcount == 0:
+        conn.close()
+        return jsonify({"error": "Request not found or already processed"}), 404
+    
+    conn.commit()
+    conn.close()
+    
+    return jsonify({"message": "Request rejected"}), 200
+
+
+@bp.get("/api/admin/users")
+@require_admin_token
+def api_admin_get_users():
+    """Get all active users with their tokens and usage stats."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    cur.execute("""
+        SELECT id, email, token, first_name, last_name, status, created_at, last_accessed, access_count
+        FROM user_tokens
+        WHERE status = 'active'
+        ORDER BY created_at DESC
+    """)
+    
+    users = []
+    for row in cur.fetchall():
+        users.append({
+            "id": row[0],
+            "email": row[1],
+            "token": row[2],
+            "first_name": row[3],
+            "last_name": row[4],
+            "status": row[5],
+            "created_at": row[6],
+            "last_accessed": row[7],
+            "access_count": row[8]
+        })
+    
+    conn.close()
+    return jsonify({"users": users, "count": len(users)})
+
+
+@bp.post("/api/admin/revoke/<int:user_id>")
+@require_admin_token
+def api_admin_revoke_user(user_id):
+    """Revoke a user's token."""
+    from datetime import datetime
+    
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    cur.execute("""
+        UPDATE user_tokens 
+        SET status = 'revoked', revoked_at = ?
+        WHERE id = ?
+    """, (datetime.now().isoformat(), user_id))
+    
+    if cur.rowcount == 0:
+        conn.close()
+        return jsonify({"error": "User not found"}), 404
+    
+    conn.commit()
+    conn.close()
+    
+    return jsonify({"message": "User token revoked"}), 200
+
+
+@bp.get("/api/admin/revoked-users")
+@require_admin_token
+def api_admin_get_revoked_users():
+    """Get all revoked users."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    cur.execute("""
+        SELECT id, email, token, first_name, last_name, status, created_at, last_accessed, access_count, revoked_at
+        FROM user_tokens
+        WHERE status = 'revoked'
+        ORDER BY revoked_at DESC
+    """)
+    
+    users = []
+    for row in cur.fetchall():
+        users.append({
+            "id": row[0],
+            "email": row[1],
+            "token": row[2],
+            "first_name": row[3],
+            "last_name": row[4],
+            "status": row[5],
+            "created_at": row[6],
+            "last_accessed": row[7],
+            "access_count": row[8],
+            "revoked_at": row[9]
+        })
+    
+    conn.close()
+    return jsonify({"users": users, "count": len(users)})
+
+
+@bp.post("/api/admin/reactivate/<int:user_id>")
+@require_admin_token
+def api_admin_reactivate_user(user_id):
+    """Reactivate a revoked user's token."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    cur.execute("""
+        UPDATE user_tokens 
+        SET status = 'active', revoked_at = NULL
+        WHERE id = ? AND status = 'revoked'
+    """, (user_id,))
+    
+    if cur.rowcount == 0:
+        conn.close()
+        return jsonify({"error": "User not found or not revoked"}), 404
+    
+    conn.commit()
+    conn.close()
+    
+    return jsonify({"message": "User reactivated"}), 200
+
+
+@bp.post("/api/admin/change-token/<int:user_id>")
+@require_admin_token
+def api_admin_change_token(user_id):
+    """Generate a new token for a user."""
+    import secrets
+    
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Get user info first
+    cur.execute("SELECT email, first_name, last_name FROM user_tokens WHERE id = ?", (user_id,))
+    user = cur.fetchone()
+    
+    if not user:
+        conn.close()
+        return jsonify({"error": "User not found"}), 404
+    
+    # Generate new unique token
+    max_attempts = 10
+    for _ in range(max_attempts):
+        new_token = secrets.token_urlsafe(6)[:6].upper()
+        cur.execute("SELECT 1 FROM user_tokens WHERE token = ?", (new_token,))
+        if not cur.fetchone():
+            break
+    else:
+        conn.close()
+        return jsonify({"error": "Failed to generate unique token"}), 500
+    
+    # Update token
+    cur.execute("""
+        UPDATE user_tokens 
+        SET token = ?
+        WHERE id = ?
+    """, (new_token, user_id))
+    
+    conn.commit()
+    conn.close()
+    
+    return jsonify({
+        "message": "Token changed successfully",
+        "token": new_token,
+        "email": user[0]
+    }), 200
+
+
+@bp.post("/api/admin/delete/<int:user_id>")
+@require_admin_token
+def api_admin_delete_user(user_id):
+    """Permanently delete a user and their access request."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Get user email first
+    cur.execute("SELECT email FROM user_tokens WHERE id = ?", (user_id,))
+    user = cur.fetchone()
+    
+    if not user:
+        conn.close()
+        return jsonify({"error": "User not found"}), 404
+    
+    email = user[0]
+    
+    # Delete from user_tokens
+    cur.execute("DELETE FROM user_tokens WHERE id = ?", (user_id,))
+    
+    # Also delete any access requests with this email
+    cur.execute("DELETE FROM access_requests WHERE email = ?", (email,))
+    
+    conn.commit()
+    conn.close()
+    
+    return jsonify({
+        "message": "User permanently deleted",
+        "email": email
+    }), 200
 
 
 # ================================ LEGACY/COMPAT ==============================

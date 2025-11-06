@@ -425,18 +425,83 @@
 <body>
     <header>
         <div class="container">
-            <div style="display: flex; align-items: center; gap: 1.5rem;">
-                <img src="{{ url_for('static', filename='images/logo.png') }}" alt="Swansea Harriers Logo" style="width: 80px; height: 80px; object-fit: contain;">
-                <div>
-                    <h1>🏃 Swansea Harriers Senior Men Rankings</h1>
-                    <p>Track & Road Rankings • Updated weekly on Tuesdays</p>
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+                <div style="display: flex; align-items: center; gap: 1.5rem;">
+                    <img src="{{ url_for('static', filename='images/logo.png') }}" alt="Swansea Harriers Logo" style="width: 80px; height: 80px; object-fit: contain;">
+                    <div>
+                        <h1>🏃 Swansea Harriers Senior Men Rankings</h1>
+                        <p>Track & Road Rankings • Updated weekly on Tuesdays</p>
+                    </div>
                 </div>
+                {% if is_admin %}
+                <div style="background: linear-gradient(135deg, var(--accent-orange) 0%, #ff8c42 100%); padding: 0.5rem 1rem; border-radius: 6px; font-weight: 600; font-size: 0.85rem; box-shadow: 0 2px 8px rgba(255, 107, 53, 0.4);">
+                    🔧 ADMIN
+                </div>
+                {% endif %}
             </div>
         </div>
     </header>
     
     <div class="main-content">
     <div class="container">
+        {% if is_admin %}
+        <!-- Admin Navigation Tabs -->
+        <div style="background: var(--bg-secondary); border: 2px solid var(--accent-orange); border-radius: 12px; margin: 1.5rem 0; box-shadow: 0 4px 15px rgba(255, 107, 53, 0.2); overflow: hidden;">
+            <!-- Tab Headers -->
+            <div style="display: flex; border-bottom: 2px solid var(--border-color); background: var(--bg-accent);">
+                <button class="admin-tab active" data-tab="rankings" style="flex: 1; padding: 1rem; background: none; border: none; color: var(--text-primary); font-weight: 600; cursor: pointer; border-bottom: 3px solid var(--accent-orange); transition: all 0.2s;">
+                    📊 Rankings
+                </button>
+                <button class="admin-tab" data-tab="users" style="flex: 1; padding: 1rem; background: none; border: none; color: var(--text-secondary); font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent; transition: all 0.2s;">
+                    👥 Users <span id="users-count-badge" style="background: var(--accent-blue); color: white; padding: 0.2rem 0.5rem; border-radius: 12px; font-size: 0.75rem; margin-left: 0.5rem;">0</span>
+                </button>
+                <button class="admin-tab" data-tab="requests" style="flex: 1; padding: 1rem; background: none; border: none; color: var(--text-secondary); font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent; transition: all 0.2s;">
+                    📬 Requests <span id="pending-count-badge" style="background: var(--accent-orange); color: white; padding: 0.2rem 0.5rem; border-radius: 12px; font-size: 0.75rem; margin-left: 0.5rem; display: none;">0</span>
+                </button>
+            </div>
+            
+            <!-- Tab Content -->
+            <div style="padding: 1.5rem;">
+                <!-- Rankings Tab -->
+                <div id="admin-tab-rankings" class="admin-tab-content" style="display: block;">
+                    <h3 style="color: var(--accent-orange); margin-bottom: 1rem;">Database Management</h3>
+                    <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem;">
+                        <button id="refresh-data-btn" style="background: linear-gradient(135deg, var(--accent-orange) 0%, #ff8c42 100%); color: white; border: none; padding: 0.75rem 1.5rem; border-radius: 6px; cursor: pointer; font-weight: 600; transition: all 0.2s; box-shadow: 0 2px 8px rgba(255, 107, 53, 0.3);">
+                            🔄 Refresh Data Now
+                        </button>
+                        <span id="refresh-status" style="color: var(--text-secondary); font-size: 0.9rem;"></span>
+                    </div>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); opacity: 0.8;">
+                        ⚠️ Triggers a full Power of 10 scrape (5-15 minutes). Data automatically updates every Tuesday at 2 AM.
+                    </p>
+                </div>
+                
+                <!-- Users Tab -->
+                <div id="admin-tab-users" class="admin-tab-content" style="display: none;">
+                    <h3 style="color: var(--accent-orange); margin-bottom: 1.5rem;">User Management</h3>
+                    
+                    <h4 style="color: var(--text-primary); margin-bottom: 1rem; font-size: 1rem;">Active Users</h4>
+                    <div id="active-users-list" style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 2rem;">
+                        Loading...
+                    </div>
+                    
+                    <h4 style="color: var(--text-primary); margin-bottom: 1rem; font-size: 1rem;">Revoked Users</h4>
+                    <div id="revoked-users-list" style="color: var(--text-secondary); font-size: 0.9rem;">
+                        Loading...
+                    </div>
+                </div>
+                
+                <!-- Requests Tab -->
+                <div id="admin-tab-requests" class="admin-tab-content" style="display: none;">
+                    <h3 style="color: var(--accent-orange); margin-bottom: 1.5rem;">Access Requests</h3>
+                    <div id="pending-requests-list" style="color: var(--text-secondary); font-size: 0.9rem;">
+                        Loading...
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+        
         <div class="info-box">
             <h3>📊 Data Dictionary</h3>
             <p><strong>PB (Personal Best):</strong> All-time best performance for that event</p>
@@ -505,6 +570,22 @@
         let currentEvent = '800';
         let currentData = null;
         
+        // Helper to get token from URL or sessionStorage
+        function getToken() {
+            const urlParams = new URLSearchParams(window.location.search);
+            return urlParams.get('token') || sessionStorage.getItem('access_token') || '';
+        }
+        
+        // Helper to build URL with token
+        function buildUrl(path, params = {}) {
+            const token = getToken();
+            if (token) {
+                params.token = token;
+            }
+            const queryString = new URLSearchParams(params).toString();
+            return queryString ? `${API_BASE}${path}?${queryString}` : `${API_BASE}${path}`;
+        }
+        
         const LABELS = {
             '800': '800m',
             '1500': '1500m',
@@ -537,15 +618,25 @@
         });
         
         // Active checkbox
-        document.getElementById('only-active').addEventListener('change', loadRankings);
+        const onlyActiveCheckbox = document.getElementById('only-active');
+        if (onlyActiveCheckbox) {
+            onlyActiveCheckbox.addEventListener('change', loadRankings);
+        }
         
         // CSV Download
-        document.getElementById('download-csv').addEventListener('click', () => {
-            const onlyActive = document.getElementById('only-active').checked;
-            const ageGroups = getSelectedAgeGroups();
-            const url = `${API_BASE}/api/export/rankings?event=${currentEvent}&only_active=${onlyActive}&age_groups=${ageGroups.join(',')}`;
-            window.location.href = url;
-        });
+        const exportCsvBtn = document.getElementById('export-csv');
+        if (exportCsvBtn) {
+            exportCsvBtn.addEventListener('click', () => {
+                const onlyActive = document.getElementById('only-active').checked;
+                const ageGroups = getSelectedAgeGroups();
+                const url = buildUrl('/api/export/rankings', { 
+                    event: currentEvent, 
+                    only_active: onlyActive, 
+                    age_groups: ageGroups.join(',') 
+                });
+                window.location.href = url;
+            });
+        }
         
         function getSelectedAgeGroups() {
             const chips = document.querySelectorAll('.age-chip.active');
@@ -554,7 +645,7 @@
         
         function loadRecentResults() {
             // Load all athletes and check for performances in last 7 days
-            fetch(`${API_BASE}/api/rankings?event=800`)
+            fetch(buildUrl('/api/rankings', { event: '800' }))
                 .then(res => res.json())
                 .then(data => {
                     const sevenDaysAgo = new Date();
@@ -623,7 +714,11 @@
             const onlyActive = document.getElementById('only-active').checked;
             const ageGroups = getSelectedAgeGroups();
             
-            const url = `${API_BASE}/api/rankings?event=${currentEvent}&only_active=${onlyActive}&age_groups=${ageGroups.join(',')}`;
+            const url = buildUrl('/api/rankings', { 
+                event: currentEvent, 
+                only_active: onlyActive, 
+                age_groups: ageGroups.join(',') 
+            });
             
             fetch(url)
                 .then(res => res.json())
@@ -786,6 +881,470 @@
             }
             return null;
         }
+        
+        // Admin functions
+        {% if is_admin %}
+        function getAdminToken() {
+            return sessionStorage.getItem('access_token') || new URLSearchParams(window.location.search).get('token');
+        }
+        
+        // Tab switching
+        document.querySelectorAll('.admin-tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                const tabName = tab.dataset.tab;
+                
+                // Update tab buttons
+                document.querySelectorAll('.admin-tab').forEach(t => {
+                    t.classList.remove('active');
+                    t.style.color = 'var(--text-secondary)';
+                    t.style.borderBottomColor = 'transparent';
+                });
+                tab.classList.add('active');
+                tab.style.color = 'var(--text-primary)';
+                tab.style.borderBottomColor = 'var(--accent-orange)';
+                
+                // Update tab content
+                document.querySelectorAll('.admin-tab-content').forEach(content => {
+                    content.style.display = 'none';
+                });
+                document.getElementById(`admin-tab-${tabName}`).style.display = 'block';
+            });
+        });
+        
+        // Load pending access requests
+        async function loadPendingRequests() {
+            try {
+                const token = getAdminToken();
+                console.log('Admin token:', token);
+                const url = `/api/admin/requests?token=${token}`;
+                console.log('Fetching:', url);
+                const response = await fetch(url);
+                console.log('Response status:', response.status);
+                const data = await response.json();
+                console.log('Pending requests data:', data);
+                
+                const badge = document.getElementById('pending-count-badge');
+                const list = document.getElementById('pending-requests-list');
+                
+                if (data.count > 0) {
+                    badge.textContent = data.count;
+                    badge.style.display = 'inline-block';
+                    
+                    list.innerHTML = data.requests.map(req => `
+                        <div style="background: var(--bg-accent); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem;">
+                            <div style="display: flex; justify-content: space-between; align-items: start; gap: 1rem;">
+                                <div style="flex: 1;">
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 0.25rem;">
+                                        ${req.first_name} ${req.last_name}
+                                    </div>
+                                    <div style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 0.25rem;">
+                                        ${req.email}
+                                    </div>
+                                    ${req.reason ? `<div style="color: var(--text-secondary); font-size: 0.85rem; font-style: italic; margin-top: 0.5rem;">"${req.reason}"</div>` : ''}
+                                    <div style="color: var(--text-secondary); font-size: 0.75rem; margin-top: 0.5rem;">
+                                        Requested: ${new Date(req.created_at).toLocaleDateString()}
+                                    </div>
+                                </div>
+                                <div style="display: flex; gap: 0.5rem; flex-shrink: 0;">
+                                    <button onclick="approveRequest(${req.id})" style="background: var(--accent-green); color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.85rem;">
+                                        ✓ Approve
+                                    </button>
+                                    <button onclick="rejectRequest(${req.id})" style="background: #ff6b35; color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.85rem;">
+                                        ✗ Reject
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    `).join('');
+                } else {
+                    badge.style.display = 'none';
+                    list.innerHTML = '<div style="color: var(--text-secondary); font-style: italic;">No pending requests</div>';
+                }
+            } catch (error) {
+                console.error('Error loading requests:', error);
+                document.getElementById('pending-requests-list').innerHTML = '<div style="color: var(--accent-orange);">Error loading requests</div>';
+            }
+        }
+        
+        // Load active users
+        async function loadActiveUsers() {
+            try {
+                const token = getAdminToken();
+                console.log('Loading active users with token:', token);
+                const url = `/api/admin/users?token=${token}`;
+                console.log('Fetching:', url);
+                const response = await fetch(url);
+                console.log('Response status:', response.status);
+                const data = await response.json();
+                console.log('Active users data:', data);
+                
+                const list = document.getElementById('active-users-list');
+                
+                if (data.count > 0) {
+                    list.innerHTML = `
+                        <div style="overflow-x: auto;">
+                            <table style="width: 100%; border-collapse: collapse;">
+                                <thead>
+                                    <tr style="border-bottom: 1px solid var(--border-color);">
+                                        <th style="text-align: left; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Name</th>
+                                        <th style="text-align: left; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Email</th>
+                                        <th style="text-align: left; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Token</th>
+                                        <th style="text-align: left; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Last Access</th>
+                                        <th style="text-align: center; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Usage</th>
+                                        <th style="text-align: center; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${data.users.map((user, idx) => `
+                                        <tr style="border-bottom: 1px solid var(--border-color);">
+                                            <td style="padding: 0.75rem 0.5rem;">${user.first_name} ${user.last_name}</td>
+                                            <td style="padding: 0.75rem 0.5rem; font-size: 0.85rem;">${user.email}</td>
+                                            <td style="padding: 0.75rem 0.5rem; font-family: monospace; color: var(--accent-blue); font-weight: 600;">${user.token}</td>
+                                            <td style="padding: 0.75rem 0.5rem; font-size: 0.85rem;">${user.last_accessed ? new Date(user.last_accessed).toLocaleDateString() : 'Never'}</td>
+                                            <td style="padding: 0.75rem 0.5rem; text-align: center; font-weight: 600;">${user.access_count || 0}</td>
+                                            <td style="padding: 0.75rem 0.5rem; text-align: center; position: relative;">
+                                                <div style="position: relative; display: inline-block;">
+                                                    <button onclick="toggleUserMenu(${user.id})" style="background: var(--bg-accent); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.4rem 0.75rem; border-radius: 4px; cursor: pointer; font-size: 0.8rem; font-weight: 600; display: flex; align-items: center; gap: 0.5rem;">
+                                                        Actions ▼
+                                                    </button>
+                                                    <div id="user-menu-${user.id}" class="user-dropdown-menu" style="display: none; position: fixed; background: var(--bg-accent); border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); min-width: 150px; z-index: 9999; margin-top: 0.25rem;">
+                                                        <button onclick="changeUserToken(${user.id}, '${user.email}', '${user.token}')" style="width: 100%; text-align: left; background: none; border: none; color: var(--text-primary); padding: 0.75rem 1rem; cursor: pointer; font-size: 0.85rem; display: flex; align-items: center; gap: 0.5rem; transition: background 0.2s;" onmouseover="this.style.background='var(--hover-bg)'" onmouseout="this.style.background='none'">
+                                                            🔄 Change Token
+                                                        </button>
+                                                        <button onclick="revokeUser(${user.id}, '${user.email}')" style="width: 100%; text-align: left; background: none; border: none; color: var(--accent-orange); padding: 0.75rem 1rem; cursor: pointer; font-size: 0.85rem; display: flex; align-items: center; gap: 0.5rem; transition: background 0.2s;" onmouseover="this.style.background='var(--hover-bg)'" onmouseout="this.style.background='none'">
+                                                            🚫 Revoke
+                                                        </button>
+                                                        <button onclick="deleteUser(${user.id}, '${user.email}')" style="width: 100%; text-align: left; background: none; border: none; color: #ff6b35; padding: 0.75rem 1rem; cursor: pointer; font-size: 0.85rem; display: flex; align-items: center; gap: 0.5rem; border-top: 1px solid var(--border-color); transition: background 0.2s;" onmouseover="this.style.background='var(--hover-bg)'" onmouseout="this.style.background='none'">
+                                                            🗑️ Delete
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    `;
+                } else {
+                    list.innerHTML = '<div style="color: var(--text-secondary); font-style: italic;">No active users</div>';
+                }
+                
+                // Update badge count
+                const badge = document.getElementById('users-count-badge');
+                badge.textContent = data.count;
+            } catch (error) {
+                console.error('Error loading users:', error);
+                document.getElementById('active-users-list').innerHTML = '<div style="color: var(--accent-orange);">Error loading users</div>';
+            }
+        }
+        
+        // Load revoked users
+        async function loadRevokedUsers() {
+            try {
+                const token = getAdminToken();
+                const response = await fetch(`/api/admin/revoked-users?token=${token}`);
+                const data = await response.json();
+                
+                const list = document.getElementById('revoked-users-list');
+                
+                if (data.count > 0) {
+                    list.innerHTML = `
+                        <div style="overflow-x: auto;">
+                            <table style="width: 100%; border-collapse: collapse;">
+                                <thead>
+                                    <tr style="border-bottom: 1px solid var(--border-color);">
+                                        <th style="text-align: left; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Name</th>
+                                        <th style="text-align: left; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Email</th>
+                                        <th style="text-align: left; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Token</th>
+                                        <th style="text-align: left; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Revoked</th>
+                                        <th style="text-align: center; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Total Uses</th>
+                                        <th style="text-align: center; padding: 0.5rem; color: var(--text-primary); font-size: 0.85rem;">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${data.users.map(user => `
+                                        <tr style="border-bottom: 1px solid var(--border-color); opacity: 0.7;">
+                                            <td style="padding: 0.75rem 0.5rem;">${user.first_name} ${user.last_name}</td>
+                                            <td style="padding: 0.75rem 0.5rem; font-size: 0.85rem;">${user.email}</td>
+                                            <td style="padding: 0.75rem 0.5rem; font-family: monospace; color: var(--text-secondary); font-weight: 600; text-decoration: line-through;">${user.token}</td>
+                                            <td style="padding: 0.75rem 0.5rem; font-size: 0.85rem;">${user.revoked_at ? new Date(user.revoked_at).toLocaleDateString() : 'N/A'}</td>
+                                            <td style="padding: 0.75rem 0.5rem; text-align: center; font-weight: 600;">${user.access_count || 0}</td>
+                                            <td style="padding: 0.75rem 0.5rem; text-align: center; position: relative;">
+                                                <div style="position: relative; display: inline-block;">
+                                                    <button onclick="toggleUserMenu('revoked-${user.id}')" style="background: var(--bg-accent); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.4rem 0.75rem; border-radius: 4px; cursor: pointer; font-size: 0.8rem; font-weight: 600; display: flex; align-items: center; gap: 0.5rem;">
+                                                        Actions ▼
+                                                    </button>
+                                                    <div id="user-menu-revoked-${user.id}" class="user-dropdown-menu" style="display: none; position: fixed; background: var(--bg-accent); border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); min-width: 150px; z-index: 9999; margin-top: 0.25rem;">
+                                                        <button onclick="reactivateUser(${user.id}, '${user.email}')" style="width: 100%; text-align: left; background: none; border: none; color: var(--accent-green); padding: 0.75rem 1rem; cursor: pointer; font-size: 0.85rem; display: flex; align-items: center; gap: 0.5rem; transition: background 0.2s;" onmouseover="this.style.background='var(--hover-bg)'" onmouseout="this.style.background='none'">
+                                                            ↻ Reactivate
+                                                        </button>
+                                                        <button onclick="deleteUser(${user.id}, '${user.email}')" style="width: 100%; text-align: left; background: none; border: none; color: #ff6b35; padding: 0.75rem 1rem; cursor: pointer; font-size: 0.85rem; display: flex; align-items: center; gap: 0.5rem; border-top: 1px solid var(--border-color); transition: background 0.2s;" onmouseover="this.style.background='var(--hover-bg)'" onmouseout="this.style.background='none'">
+                                                            🗑️ Delete
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    `;
+                } else {
+                    list.innerHTML = '<div style="color: var(--text-secondary); font-style: italic;">No revoked users</div>';
+                }
+            } catch (error) {
+                console.error('Error loading revoked users:', error);
+                document.getElementById('revoked-users-list').innerHTML = '<div style="color: var(--accent-orange);">Error loading revoked users</div>';
+            }
+        }
+        
+        // Approve request
+        async function approveRequest(requestId) {
+            if (!confirm('Approve this access request? A 6-character token will be generated.')) {
+                return;
+            }
+            
+            try {
+                const token = getAdminToken();
+                const response = await fetch(`/api/admin/approve/${requestId}?token=${token}`, {
+                    method: 'POST'
+                });
+                const result = await response.json();
+                
+                if (response.ok) {
+                    alert(`✅ Request approved!\n\nToken: ${result.token}\nEmail: ${result.email}\nName: ${result.name}\n\nPlease send this token to the user.`);
+                    loadPendingRequests();
+                    loadActiveUsers();
+                } else {
+                    alert('❌ ' + result.error);
+                }
+            } catch (error) {
+                alert('❌ Error: ' + error.message);
+            }
+        }
+        
+        // Reject request
+        async function rejectRequest(requestId) {
+            if (!confirm('Reject this access request?')) {
+                return;
+            }
+            
+            try {
+                const token = getAdminToken();
+                const response = await fetch(`/api/admin/reject/${requestId}?token=${token}`, {
+                    method: 'POST'
+                });
+                const result = await response.json();
+                
+                if (response.ok) {
+                    alert('✅ Request rejected');
+                    loadPendingRequests();
+                } else {
+                    alert('❌ ' + result.error);
+                }
+            } catch (error) {
+                alert('❌ Error: ' + error.message);
+            }
+        }
+        
+        // Revoke user
+        async function revokeUser(userId, email) {
+            if (!confirm(`Revoke access for ${email}? They will no longer be able to log in.`)) {
+                return;
+            }
+            
+            try {
+                const token = getAdminToken();
+                const response = await fetch(`/api/admin/revoke/${userId}?token=${token}`, {
+                    method: 'POST'
+                });
+                const result = await response.json();
+                
+                if (response.ok) {
+                    alert('✅ User token revoked');
+                    loadActiveUsers();
+                    loadRevokedUsers();
+                } else {
+                    alert('❌ ' + result.error);
+                }
+            } catch (error) {
+                alert('❌ Error: ' + error.message);
+            }
+        }
+        
+        // Reactivate user
+        async function reactivateUser(userId, email) {
+            if (!confirm(`Reactivate access for ${email}?`)) {
+                return;
+            }
+            
+            try {
+                const token = getAdminToken();
+                const response = await fetch(`/api/admin/reactivate/${userId}?token=${token}`, {
+                    method: 'POST'
+                });
+                const result = await response.json();
+                
+                if (response.ok) {
+                    alert('✅ User reactivated');
+                    loadActiveUsers();
+                    loadRevokedUsers();
+                } else {
+                    alert('❌ ' + result.error);
+                }
+            } catch (error) {
+                alert('❌ Error: ' + error.message);
+            }
+        }
+        
+        // Toggle user dropdown menu
+        function toggleUserMenu(userId) {
+            // Close all other dropdowns first
+            document.querySelectorAll('.user-dropdown-menu').forEach(menu => {
+                if (menu.id !== `user-menu-${userId}`) {
+                    menu.style.display = 'none';
+                }
+            });
+            
+            // Toggle clicked dropdown
+            const menu = document.getElementById(`user-menu-${userId}`);
+            if (menu) {
+                if (menu.style.display === 'block') {
+                    menu.style.display = 'none';
+                } else {
+                    // Position the dropdown relative to the button
+                    const button = event.target;
+                    const rect = button.getBoundingClientRect();
+                    menu.style.top = (rect.bottom + 4) + 'px';
+                    menu.style.left = (rect.right - 150) + 'px'; // 150px is min-width of dropdown
+                    menu.style.display = 'block';
+                }
+            }
+        }
+        
+        // Close dropdowns when clicking outside
+        document.addEventListener('click', function(event) {
+            if (!event.target.closest('button[onclick^="toggleUserMenu"]')) {
+                document.querySelectorAll('.user-dropdown-menu').forEach(menu => {
+                    menu.style.display = 'none';
+                });
+            }
+        });
+        
+        // Change user token
+        async function changeUserToken(userId, email, oldToken) {
+            if (!confirm(`Generate a new token for ${email}?\n\nOld token: ${oldToken}\n\nThe old token will stop working immediately.`)) {
+                return;
+            }
+            
+            try {
+                const token = getAdminToken();
+                const response = await fetch(`/api/admin/change-token/${userId}?token=${token}`, {
+                    method: 'POST'
+                });
+                const result = await response.json();
+                
+                if (response.ok) {
+                    alert(`✅ New token generated for ${email}:\n\n${result.token}\n\nPlease send this to the user. The old token has been invalidated.`);
+                    loadActiveUsers();
+                    loadRevokedUsers();
+                } else {
+                    alert('❌ ' + result.error);
+                }
+            } catch (error) {
+                alert('❌ Error: ' + error.message);
+            }
+        }
+        
+        // Delete user
+        async function deleteUser(userId, email) {
+            if (!confirm(`⚠️ PERMANENTLY DELETE ${email}?\n\nThis will remove:\n- Their user account\n- Their access token\n- Their access request (if any)\n\nThis action cannot be undone.`)) {
+                return;
+            }
+            
+            // Double confirmation for safety
+            if (!confirm(`Are you absolutely sure you want to delete ${email}? Type 'DELETE' in the next prompt to confirm.`)) {
+                return;
+            }
+            
+            const confirmation = prompt(`Type DELETE (in capital letters) to confirm deletion of ${email}:`);
+            if (confirmation !== 'DELETE') {
+                alert('Deletion cancelled.');
+                return;
+            }
+            
+            try {
+                const token = getAdminToken();
+                const response = await fetch(`/api/admin/delete/${userId}?token=${token}`, {
+                    method: 'POST'
+                });
+                const result = await response.json();
+                
+                if (response.ok) {
+                    alert('✅ User permanently deleted');
+                    loadActiveUsers();
+                    loadRevokedUsers();
+                } else {
+                    alert('❌ ' + result.error);
+                }
+            } catch (error) {
+                alert('❌ Error: ' + error.message);
+            }
+        }
+        
+        // Data refresh button
+        const refreshBtn = document.getElementById('refresh-data-btn');
+        const refreshStatus = document.getElementById('refresh-status');
+        
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', async () => {
+                if (!confirm('⚠️ Trigger a full data refresh? This may take 5-15 minutes.')) {
+                    return;
+                }
+                
+                refreshBtn.disabled = true;
+                refreshBtn.style.opacity = '0.6';
+                refreshBtn.innerHTML = '⏳ Refreshing...';
+                refreshStatus.textContent = 'Scraper running in background...';
+                refreshStatus.style.color = 'var(--accent-orange)';
+                
+                try {
+                    const token = getAdminToken();
+                    const response = await fetch(`/admin/refresh?token=${token}`, {
+                        method: 'POST'
+                    });
+                    
+                    const result = await response.json();
+                    
+                    if (response.ok) {
+                        refreshStatus.textContent = '✅ ' + result.message;
+                        refreshStatus.style.color = 'var(--accent-green)';
+                        setTimeout(() => {
+                            refreshBtn.disabled = false;
+                            refreshBtn.style.opacity = '1';
+                            refreshBtn.innerHTML = '🔄 Refresh Data Now';
+                            refreshStatus.textContent = '';
+                        }, 5000);
+                    } else {
+                        throw new Error(result.error || 'Failed to refresh');
+                    }
+                } catch (error) {
+                    refreshStatus.textContent = '❌ Error: ' + error.message;
+                    refreshStatus.style.color = 'var(--accent-orange)';
+                    refreshBtn.disabled = false;
+                    refreshBtn.style.opacity = '1';
+                    refreshBtn.innerHTML = '🔄 Refresh Data Now';
+                }
+            });
+        }
+        
+        // Load admin data on page load
+        loadPendingRequests();
+        loadActiveUsers();
+        loadRevokedUsers();
+        {% endif %}
         
         // Load initial data
         loadRecentResults();
